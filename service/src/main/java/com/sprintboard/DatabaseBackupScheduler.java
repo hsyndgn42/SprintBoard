@@ -44,7 +44,16 @@ public class DatabaseBackupScheduler {
   Instant now=Instant.now(),slot=slotStart(now);Files.createDirectories(directory);
   try(var paths=Files.list(directory)){if(paths.filter(this::managed).anyMatch(p->{try{return !timestamp(p).isBefore(slot)&&valid(p);}catch(Exception e){return false;}}))return;}
   create(now,"AUTO");
- }catch(Exception e){failed(Instant.now(),"AUTO");log.error("Database backup FAILED; existing backups retained; retry in 5 minutes ({})",e.getClass().getSimpleName());}}
+ }catch(Exception e){failed(Instant.now(),"AUTO",describe(e));
+  // The cause must be logged in full: a backup that only reports an exception type can stay broken unnoticed for days.
+  log.error("Database backup FAILED; existing backups retained; retry in 5 minutes",e);}}
+ /** Short, log- and UI-safe summary of a failure cause. */
+ static String describe(Throwable e){
+  Throwable root=e;while(root.getCause()!=null&&root.getCause()!=root)root=root.getCause();
+  String text=e.getClass().getSimpleName()+": "+(e.getMessage()==null?root.toString():e.getMessage());
+  text=text.replaceAll("\\s+"," ").trim();
+  return text.length()>300?text.substring(0,297)+"...":text;
+ }
  static Instant slotStart(Instant now){var local=now.atZone(ZONE);return local.toLocalDate().atTime((local.getHour()/8)*8,0).atZone(ZONE).toInstant();}
  boolean managed(Path p){return Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS)&&p.getFileName().toString().matches("sprintboard-full-\\d{8}T\\d{9}Z-[a-f0-9-]{36}\\.zip");}
  Instant timestamp(Path p){String s=p.getFileName().toString();return Instant.from(NAME.parse(s.substring(17,36)));}
@@ -53,21 +62,23 @@ public class DatabaseBackupScheduler {
  }
  private synchronized Path create(Instant now,String source)throws Exception{
   state.setProperty("lastAttemptAt",now.toString());state.setProperty("source",source);state.setProperty("result","RUNNING");saveState();
-  try{Path result=writeBackup(now);state.setProperty("lastSuccessAt",now.toString());state.setProperty("filename",result.getFileName().toString());state.setProperty("result","SUCCESS");saveState();return result;}
-  catch(Exception e){failed(now,source);throw e;}
+  try{Path result=writeBackup(now);state.setProperty("lastSuccessAt",now.toString());state.setProperty("filename",result.getFileName().toString());state.setProperty("result","SUCCESS");state.remove("lastError");saveState();return result;}
+  catch(Exception e){failed(now,source,describe(e));throw e;}
  }
- private void failed(Instant now,String source){state.setProperty("lastAttemptAt",now.toString());state.setProperty("source",source);state.setProperty("result","FAILED");saveState();}
+ private void failed(Instant now,String source,String reason){state.setProperty("lastAttemptAt",now.toString());state.setProperty("source",source);state.setProperty("result","FAILED");state.setProperty("lastError",reason);saveState();}
  private void saveState(){try{Files.createDirectories(directory);Path temp=directory.resolve("backup-status.pending");try(var out=Files.newOutputStream(temp)){state.store(out,"SprintBoard backup status (no credentials)");}Files.move(temp,directory.resolve("backup-status.properties"),StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);}catch(IOException e){log.error("Backup status could not be persisted ({})",e.getClass().getSimpleName());}}
  public synchronized Map<String,Object> status(){
   if(state.getProperty("lastSuccessAt","").isBlank()&&Files.isDirectory(directory))try(var files=Files.list(directory)){
    for(Path p:files.filter(this::managed).sorted(Comparator.comparing(this::timestamp).reversed()).toList())if(valid(p)){state.setProperty("lastSuccessAt",timestamp(p).toString());state.setProperty("filename",p.getFileName().toString());if(state.getProperty("result")==null)state.setProperty("result","SUCCESS");break;}
   }catch(IOException e){state.setProperty("result","UNKNOWN");}
   Instant now=Instant.now();var out=new LinkedHashMap<String,Object>();out.put("enabled",true);out.put("timezone","Europe/Istanbul");out.put("retentionDays",retention);out.put("nextScheduledAt",slotStart(now).plus(Duration.ofHours(8)).toString());
-  for(String field:List.of("lastAttemptAt","lastSuccessAt","filename","source","cleanupWarning"))out.put(field,state.getProperty(field,""));
+  for(String field:List.of("lastAttemptAt","lastSuccessAt","filename","source","cleanupWarning","lastError"))out.put(field,state.getProperty(field,""));
   out.put("result",state.getProperty("result","NEVER"));out.put("retryPending","FAILED".equals(state.getProperty("result"))&&"AUTO".equals(state.getProperty("source")));return out;
  }
  private Path writeBackup(Instant now)throws Exception{
   Files.createDirectories(directory);if(Files.isSymbolicLink(directory))throw new IOException("Symlink backup directory not allowed");
+  var stray=strayStoreFiles(db.execute((org.springframework.jdbc.core.ConnectionCallback<String>)c->c.getMetaData().getURL()));
+  if(!stray.isEmpty())throw new IOException("H2 BACKUP TO re-adds the live store once per *.mv.db file in the data directory and then fails on a duplicate archive entry; move these copies elsewhere: "+stray);
   Path scratch=Files.createTempDirectory(directory,".pending-"),raw=scratch.resolve("database.zip"),bundle=scratch.resolve("bundle.zip");
   Path result=directory.resolve("sprintboard-full-"+NAME.format(now)+"-"+UUID.randomUUID()+".zip");
   try{
@@ -87,6 +98,18 @@ public class DatabaseBackupScheduler {
   }finally{Files.deleteIfExists(bundle);Files.deleteIfExists(raw);Files.deleteIfExists(scratch);}
  }
  static void add(ZipOutputStream out,String name,byte[] bytes)throws IOException{out.putNextEntry(new ZipEntry(name));out.write(bytes);out.closeEntry();}
+ /** Names of extra *.mv.db files sitting next to the live store; H2 counts every one of them while writing a backup. */
+ static List<String> strayStoreFiles(String jdbcUrl)throws IOException{
+  if(jdbcUrl==null||!jdbcUrl.startsWith("jdbc:h2:file:"))return List.of();
+  String raw=jdbcUrl.substring("jdbc:h2:file:".length());int end=raw.indexOf(';');if(end>=0)raw=raw.substring(0,end);
+  if(raw.isBlank())return List.of();
+  Path store=Path.of(raw.trim()).toAbsolutePath().normalize(),dir=store.getParent();
+  if(dir==null||!Files.isDirectory(dir))return List.of();
+  String live=store.getFileName()+".mv.db";
+  try(var paths=Files.list(dir)){
+   return paths.map(p->p.getFileName().toString()).filter(n->n.endsWith(".mv.db")&&!n.equals(live)).sorted().toList();
+  }
+ }
  static boolean valid(Path archive)throws IOException{
   boolean database=false,manifest=false;
   // Drain each entry to verify CRC without loading a large DB into heap.

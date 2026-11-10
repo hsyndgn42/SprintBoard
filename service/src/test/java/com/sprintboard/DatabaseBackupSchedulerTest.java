@@ -6,6 +6,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import java.nio.file.*;
 import java.time.*;
+import java.util.List;
 import java.util.zip.*;
 
 class DatabaseBackupSchedulerTest {
@@ -63,4 +64,31 @@ class DatabaseBackupSchedulerTest {
   assertEquals("SUCCESS",new DatabaseBackupScheduler(db,backups.toString(),key.toString(),"",10).status().get("result"));
  }
  @Test void corruptArchiveNotRecognized()throws Exception{Path p=root.resolve("broken.zip");Files.writeString(p,"broken");assertFalse(DatabaseBackupScheduler.valid(p));}
+ @Test void strayStoreCopyNextToLiveDatabaseIsRejectedBeforeBackup()throws Exception{
+  Path old=service.create(Instant.now().minus(Duration.ofDays(11)));
+  Files.copy(root.resolve("live.mv.db"),root.resolve("live.pre-deploy-backup.mv.db"));
+  var failure=assertThrows(java.io.IOException.class,()->service.create(Instant.now()));
+  assertTrue(failure.getMessage().contains("live.pre-deploy-backup.mv.db"),failure.getMessage());
+  assertTrue(Files.exists(old),"existing backups must survive a failed attempt");
+  try(var files=Files.list(backups)){assertEquals(0,files.filter(p->p.getFileName().toString().startsWith(".pending-")).count());}
+  assertEquals("FAILED",service.status().get("result"));
+  assertTrue(service.status().get("lastError").toString().contains("live.pre-deploy-backup.mv.db"));
+  Files.delete(root.resolve("live.pre-deploy-backup.mv.db"));
+  assertTrue(DatabaseBackupScheduler.valid(service.create(Instant.now())),"backup recovers once the stray copy is gone");
+  assertEquals("",service.status().get("lastError"));
+ }
+ @Test void strayDetectionIgnoresUnrelatedUrlsAndTheLiveStore()throws Exception{
+  assertEquals(List.of(),DatabaseBackupScheduler.strayStoreFiles(null));
+  assertEquals(List.of(),DatabaseBackupScheduler.strayStoreFiles("jdbc:h2:mem:testdb"));
+  assertEquals(List.of(),DatabaseBackupScheduler.strayStoreFiles("jdbc:h2:file:"+root.resolve("live")+";DB_CLOSE_ON_EXIT=FALSE"));
+ }
+ @Test void failureReasonIsRecordedWithoutStackTraceNoise()throws Exception{
+  Files.delete(key);
+  assertThrows(java.io.IOException.class,()->service.create(Instant.now()));
+  String reason=service.status().get("lastError").toString();
+  assertTrue(reason.startsWith("IOException: "),reason);
+  assertTrue(reason.contains("Slack recovery key missing"),reason);
+  assertFalse(reason.contains("\n"),"status values must stay single line");
+  assertTrue(reason.length()<=300);
+ }
 }
