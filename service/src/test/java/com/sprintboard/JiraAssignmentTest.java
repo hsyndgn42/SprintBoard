@@ -41,6 +41,9 @@ class JiraAssignmentTest {
   var fields=new LinkedHashMap<String,Object>();
   fields.put("subtaskTypeByCategory",Map.of("DEV",subtaskTypeId,"BAU",subtaskTypeId));
   fields.put("bauSubtaskUsername",bauUsername);
+  save(fields);
+ }
+ void save(Map<String,Object> fields){
   String json;
   try{json=mapper.writeValueAsString(fields);}catch(Exception e){throw new IllegalStateException(e);}
   var input=new LinkedHashMap<String,Object>();
@@ -271,6 +274,31 @@ class JiraAssignmentTest {
 
   verify(transport,times(1)).post(anyString(),anyString(),eq("/rest/api/2/issue"),any());
   assertEquals("m-ali",db.queryForObject("SELECT member_id FROM jira_subtask_link WHERE task_id='task-1'",String.class));
+ }
+
+ /**
+  * Jira puts different fields on different screens and refuses anything that is not on the one it
+  * is using, so the same extra-field list cannot suit every subtask type.
+  */
+ @Test void aFieldThatIsNotOnTheSubtaskScreenIsDroppedAndTheCreateRetried()throws Exception{
+  when(transport.post(anyString(),anyString(),eq("/rest/api/2/issue"),any()))
+    .thenThrow(new JiraTransport.Rejected("Jira isteği reddetti — customfield_39071: Field 'customfield_39071' cannot be set. It is not on the appropriate screen, or unknown."))
+    .thenReturn(mapper.readTree("{\"key\":\"VBCRF-2001\",\"id\":9101}"));
+  var fields=new LinkedHashMap<String,Object>();
+  fields.put("subtaskTypeByCategory",Map.of("DEV","5"));
+  fields.put("subtaskExtraFields",Map.of("customfield_39071",List.of(Map.of("key","RRCA-1"))));
+  save(fields);
+  taskWithPbi("active");
+  member("m-ali","Ali","ali.yilmaz");
+  assign("m-ali",8);
+
+  service.request("task-1");
+  drain();
+
+  var body=ArgumentCaptor.forClass(JsonNode.class);
+  verify(transport,times(2)).post(anyString(),anyString(),eq("/rest/api/2/issue"),body.capture());
+  assertFalse(body.getValue().path("fields").has("customfield_39071"),"the rejected field must not be sent again");
+  assertEquals("VBCRF-2001",db.queryForObject("SELECT jira_issue_key FROM jira_subtask_link WHERE task_id='task-1'",String.class));
  }
 
  /** A second pass must cost nothing, because the worker reaches every task again and again. */

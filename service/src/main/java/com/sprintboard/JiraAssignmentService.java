@@ -294,13 +294,37 @@ public class JiraAssignmentService {
   var extra=defaults.block("subtaskExtraFields");
   if(extra!=null)extra.fields().forEachRemaining(entry->fields.set(entry.getKey(),entry.getValue()));
   var body=mapper.createObjectNode();body.set("fields",fields);
-  var created=transport.post(config.baseUrl(),configs.token(),"/rest/api/2/issue",body);
+  var created=send(config,body,fields);
   String key=created.path("key").asText();
   if(key.isBlank())throw new IllegalStateException("Alt görev anahtarı dönmedi.");
   db.update("INSERT INTO jira_subtask_link(id,task_id,member_id,jira_issue_id,jira_issue_key,created_at) VALUES(?,?,?,?,?,?)",
     "jirasub-"+UUID.randomUUID(),taskId,person.get("MEMBER_ID"),created.path("id").asLong(),key,now());
   db.update("UPDATE jira_task_sync SET attempts=0,last_error=?,next_attempt_at=NULL,updated_at=? WHERE task_id=?",note,now(),taskId);
   audit(taskId,"jira-subtask-created",Map.of("pbiKey",pbiKey,"subtaskKey",key,"assignee",username));
+ }
+
+ /**
+  * The extra fields are one list for every subtask type, but Jira puts different fields on
+  * different screens, and it rejects anything that is not on the one it is about to use. Rather
+  * than keeping a list per type in the settings, the fields Jira names as unwanted are dropped and
+  * the create is tried once more.
+  */
+ private com.fasterxml.jackson.databind.JsonNode send(JiraConfigStore.Config config,com.fasterxml.jackson.databind.node.ObjectNode body,com.fasterxml.jackson.databind.node.ObjectNode fields){
+  try{return transport.post(config.baseUrl(),configs.token(),"/rest/api/2/issue",body);}
+  catch(JiraTransport.Rejected refused){
+   var unwanted=notOnTheScreen(refused.getMessage());
+   if(unwanted.isEmpty())throw refused;
+   unwanted.forEach(fields::remove);
+   return transport.post(config.baseUrl(),configs.token(),"/rest/api/2/issue",body);
+  }
+ }
+ private static final java.util.regex.Pattern FIELD_ID=java.util.regex.Pattern.compile("customfield_\\d+");
+ private static Set<String> notOnTheScreen(String message){
+  if(message==null||!message.contains("cannot be set"))return Set.of();
+  var found=new LinkedHashSet<String>();
+  var matcher=FIELD_ID.matcher(message);
+  while(matcher.find())found.add(matcher.group());
+  return found;
  }
 
  /**
