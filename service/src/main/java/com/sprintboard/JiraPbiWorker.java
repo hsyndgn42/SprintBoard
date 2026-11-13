@@ -1,6 +1,8 @@
 package com.sprintboard;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.event.ContextRefreshedEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -16,6 +18,15 @@ public class JiraPbiWorker {
  public JiraPbiWorker(JiraPbiService pbi,JiraSprintService sprints,JiraAssignmentService assignments,@Value("${sprintboard.jira.worker-enabled:true}") boolean enabled){this.pbi=pbi;this.sprints=sprints;this.assignments=assignments;this.enabled=enabled;}
 
  @Scheduled(fixedDelay=2000,initialDelay=20000) public void scheduled(){if(enabled)tick();}
+
+ /**
+  * A rejection is usually something this version has since learned to handle, and leaving those
+  * tasks sitting in FAILED until somebody happens to open the settings hides work that would now
+  * succeed. Starting up is the one moment where trying again costs nothing.
+  */
+ @EventListener(ContextRefreshedEvent.class) public void retryOnStartup(){
+  if(enabled)assignments.retryFailed();
+ }
 
  synchronized void tick(){
   // PBIs come first: a sprint cannot be filled with issues that do not exist yet.

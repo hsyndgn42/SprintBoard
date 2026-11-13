@@ -301,6 +301,21 @@ class JiraAssignmentTest {
   assertEquals("VBCRF-2001",db.queryForObject("SELECT jira_issue_key FROM jira_subtask_link WHERE task_id='task-1'",String.class));
  }
 
+ /**
+  * A task that ended with a complaint on its row is not settled, whatever its state says. This
+  * version may well handle what the last one could not, so those get another go too.
+  */
+ @Test void anythingLeftWithAComplaintIsQueuedAgain(){
+  enableIntegration("5");
+  taskWithPbi("active");
+  db.update("MERGE INTO jira_task_sync(task_id,state,attempts,last_error,updated_at) KEY(task_id) "
+    +"VALUES('task-1','DONE',0,'PBI kapatılamadı',CURRENT_TIMESTAMP)");
+
+  assertEquals(1,service.retryFailed());
+  assertEquals("PENDING",db.queryForObject("SELECT state FROM jira_task_sync WHERE task_id='task-1'",String.class));
+  assertEquals(0,service.retryFailed(),"a settled task stays settled");
+ }
+
  /** A second pass must cost nothing, because the worker reaches every task again and again. */
  @Test void anUnchangedPlanSendsNothingOnTheNextPass(){
   enableIntegration("5");

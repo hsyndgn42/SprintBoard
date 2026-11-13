@@ -45,7 +45,8 @@ public class JiraAssignmentService {
   * somebody to touch every assignment by hand.
   */
  public int retryFailed(){
-  return db.update("UPDATE jira_task_sync SET state='PENDING',attempts=0,next_attempt_at=NULL,updated_at=? WHERE state='FAILED'",now());
+  return db.update("UPDATE jira_task_sync SET state='PENDING',attempts=0,next_attempt_at=NULL,updated_at=? "+
+    "WHERE state='FAILED' OR (state='DONE' AND last_error<>'')",now());
  }
 
  /** A renamed or newly mapped Jira account changes the owner of everything this person is on. */
