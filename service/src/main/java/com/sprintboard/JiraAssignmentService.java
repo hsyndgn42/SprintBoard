@@ -67,7 +67,7 @@ public class JiraAssignmentService {
   String taskId=String.valueOf(row.get("TASK_ID"));
   int attempts=row.get("ATTEMPTS") instanceof Number n?n.intValue():0;
   try{
-   return reconcile(config,taskId,Objects.toString(row.get("ASSIGNEE"),""),Boolean.TRUE.equals(row.get("ADOPTED")));
+   return reconcile(config,taskId,Objects.toString(row.get("ASSIGNEE"),""),Boolean.TRUE.equals(row.get("ADOPTED")),attempts);
   }catch(JiraTransport.RateLimited waiting){
    defer(taskId,waiting.seconds,"Jira istek sınırı; otomatik yeniden denenecek.");return true;
   }catch(JiraTransport.Rejected rejected){
@@ -79,7 +79,7 @@ public class JiraAssignmentService {
   }
  }
 
- private boolean reconcile(JiraConfigStore.Config config,String taskId,String lastAssignee,boolean adopted){
+ private boolean reconcile(JiraConfigStore.Config config,String taskId,String lastAssignee,boolean adopted,int attempts){
   var tasks=db.queryForList("""
     SELECT t.title,t.task_category,t.status,b.priority,s.status sprint_status,l.jira_issue_key,l.state link_state
     FROM sprint_task t JOIN sprint s ON s.id=t.sprint_id
@@ -95,11 +95,8 @@ public class JiraAssignmentService {
   if(!"SENT".equals(linkState)||pbiKey.isBlank()){defer(taskId,60,"PBI henüz açılmadı; açılınca atamalar Jira'ya yazılacak.");return false;}
   // A finished sprint is a record, not a plan; its owners are whatever Jira ended up with.
   if(!List.of("active","planned").contains(Objects.toString(task.get("SPRINT_STATUS"),""))){done(taskId,"");return false;}
-  // Work finished on the board is finished in Jira too, and nothing else about it matters any more.
-  if("done".equals(Objects.toString(task.get("STATUS"),"")))return close(config,taskId,pbiKey);
-  // Reopened on the board: a later finish has to be able to close Jira again.
-  db.update("UPDATE jira_task_sync SET closed=FALSE WHERE task_id=? AND closed=TRUE",taskId);
-  db.update("UPDATE jira_subtask_link SET closed=FALSE WHERE task_id=? AND closed=TRUE",taskId);
+  // Work finished on the board is finished in Jira too, so nothing is planned for it any more.
+  boolean finished="done".equals(Objects.toString(task.get("STATUS"),""));
 
   var assigned=db.queryForList("""
     SELECT a.member_id,a.estimated_hours,m.name,m.jira_username FROM assignment a JOIN member m ON m.id=a.member_id
@@ -126,9 +123,11 @@ public class JiraAssignmentService {
   }
 
   var defaults=new JiraFieldDefaults(mapper,config.fieldDefaults());
+  String category=Objects.toString(task.get("TASK_CATEGORY"),"");
+  // Finished work needs no plan, only a Jira that agrees it is finished.
+  if(!finished){
   // Jira keeps a separate subtask type per discipline (Sub-Analyze, Sub-Design, Sub-Development),
   // so the type follows the category of the work rather than being one value for everything.
-  String category=Objects.toString(task.get("TASK_CATEGORY"),"");
   String subtaskType=defaults.option("subtaskTypeByCategory",category,"");
   if(subtaskType.isBlank()){
    done(taskId,join(note,"Jira ayarlarında "+(category.isBlank()?"bu kategori":category)+" için alt görev tipi tanımlı değil; alt görev açılmadı."));
@@ -168,9 +167,76 @@ public class JiraAssignmentService {
    release(config,taskId,link,note);
    return true;
   }
+  }
 
+  // The board decides how far the work has got; Jira is walked to the same place.
+  String status=Objects.toString(task.get("STATUS"),"");
+  String target=finished?DONE:("doing".equals(status)?IN_PROGRESS:"");
+  if(target.isBlank()){done(taskId,note);return false;}
+  return track(config,taskId,pbiKey,target,note,attempts);
+ }
+
+ private static final String DONE="done",IN_PROGRESS="indeterminate";
+
+ /**
+  * Walks the PBI and every subtask under it to the status category the board is in. Jira refuses
+  * to finish a parent while a child is open, and the children here are all of them, not only the
+  * ones SprintBoard opened: somebody else's subtask blocks the close just as surely.
+  */
+ private boolean track(JiraConfigStore.Config config,String taskId,String pbiKey,String target,String note,int attempts){
+  if(attempts>=MAX_ATTEMPTS){
+   done(taskId,join(note,"Jira durumu ilerletilemedi; "+pbiKey+" kaydını elle güncelleyin."));
+   return false;
+  }
+  var issue=transport.get(config.baseUrl(),configs.token(),"/rest/api/2/issue/"+pbiKey,Map.of("fields","subtasks,status"));
+  for(var sub:issue.path("fields").path("subtasks")){
+   if(reached(sub.path("fields").path("status"),target))continue;
+   return step(config,taskId,sub.path("key").asText(),target,note,"Alt görev");
+  }
+  if(!reached(issue.path("fields").path("status"),target))return step(config,taskId,pbiKey,target,note,"PBI");
   done(taskId,note);
   return false;
+ }
+
+ private boolean step(JiraConfigStore.Config config,String taskId,String key,String target,String note,String what){
+  String failure=advance(config,key,target);
+  if(failure!=null){
+   done(taskId,join(note,what+" "+key+" ilerletilemedi: "+failure+" Jira'dan elle yapın."));
+   return false;
+  }
+  // Another pass follows: a workflow that goes through In Progress needs more than one move.
+  db.update("UPDATE jira_task_sync SET attempts=attempts+1,last_error=?,next_attempt_at=NULL,updated_at=? WHERE task_id=?",note,now(),taskId);
+  audit(taskId,"jira-status-advanced",Map.of("issueKey",key,"target",target));
+  return true;
+ }
+
+ private static boolean reached(com.fasterxml.jackson.databind.JsonNode status,String target){
+  String category=status.path("statusCategory").path("key").asText();
+  return DONE.equals(target)?DONE.equals(category):!"new".equals(category);
+ }
+
+ /**
+  * Returns null when a move was made, otherwise why none was. Workflows usually insist on passing
+  * through In Progress before anything can be finished, so a missing direct route is not a
+  * failure: the intermediate step is taken and the next pass carries on from there.
+  */
+ private String advance(JiraConfigStore.Config config,String key,String target){
+  if(key.isBlank())return "anahtar yok";
+  var moves=transport.get(config.baseUrl(),configs.token(),"/rest/api/2/issue/"+key+"/transitions",Map.of());
+  String id=pick(moves,target),name="";
+  if(id.isBlank()&&DONE.equals(target))id=pick(moves,IN_PROGRESS);
+  if(id.isBlank())return "uygun geçiş yok (iş akışı izin vermiyor)";
+  for(var move:moves.path("transitions"))if(id.equals(move.path("id").asText()))name=move.path("name").asText();
+  var body=mapper.createObjectNode();
+  body.set("transition",mapper.createObjectNode().put("id",id));
+  try{transport.post(config.baseUrl(),configs.token(),"/rest/api/2/issue/"+key+"/transitions",body);}
+  catch(JiraTransport.Rejected refused){return name+" reddedildi: "+message(refused);}
+  return null;
+ }
+ private static String pick(com.fasterxml.jackson.databind.JsonNode moves,String category){
+  for(var move:moves.path("transitions"))
+   if(category.equals(move.path("to").path("statusCategory").path("key").asText()))return move.path("id").asText();
+  return "";
  }
 
  /**
@@ -202,51 +268,6 @@ public class JiraAssignmentService {
     claimed==0?note:join(note,claimed+" mevcut alt görev devralındı."),now(),taskId);
  }
 
- /**
-  * Jira will not let a parent close while a child is open, so the subtasks go first and the PBI
-  * last. One issue per pass keeps the request budget intact. Which transition means "finished" is
-  * read from the workflow rather than configured: Jira already marks the status category.
-  */
- private boolean close(JiraConfigStore.Config config,String taskId,String pbiKey){
-  for(var link:db.queryForList("SELECT id,jira_issue_key FROM jira_subtask_link WHERE task_id=? AND closed=FALSE",taskId)){
-   String key=Objects.toString(link.get("JIRA_ISSUE_KEY"),"");
-   String outcome=transition(config,key);
-   db.update("UPDATE jira_subtask_link SET closed=TRUE WHERE id=?",link.get("ID"));
-   db.update("UPDATE jira_task_sync SET attempts=0,next_attempt_at=NULL,last_error=?,updated_at=? WHERE task_id=?",
-     outcome==null?"":"Alt görev "+key+" kapatılamadı: "+outcome,now(),taskId);
-   audit(taskId,"jira-subtask-closed",Map.of("subtaskKey",key,"result",outcome==null?"ok":outcome));
-   return true;
-  }
-  if(Boolean.FALSE.equals(db.queryForObject("SELECT closed FROM jira_task_sync WHERE task_id=?",Boolean.class,taskId))){
-   String outcome=transition(config,pbiKey);
-   db.update("UPDATE jira_task_sync SET closed=TRUE WHERE task_id=?",taskId);
-   audit(taskId,"jira-pbi-closed",Map.of("pbiKey",pbiKey,"result",outcome==null?"ok":outcome));
-   done(taskId,outcome==null?"":"PBI "+pbiKey+" kapatılamadı: "+outcome+" Jira'dan elle kapatın.");
-   return true;
-  }
-  done(taskId,"");
-  return false;
- }
-
- /**
-  * Returns null when the issue ends up finished, otherwise why it did not. A workflow that offers
-  * no way out of the current status is a human decision, not a failure to retry forever.
-  */
- private String transition(JiraConfigStore.Config config,String key){
-  if(key.isBlank())return "anahtar yok";
-  var issue=transport.get(config.baseUrl(),configs.token(),"/rest/api/2/issue/"+key+"/transitions",Map.of());
-  String id="",name="";
-  for(var move:issue.path("transitions"))
-   if("done".equals(move.path("to").path("statusCategory").path("key").asText())){
-    id=move.path("id").asText();name=move.path("name").asText();break;
-   }
-  if(id.isBlank())return "uygun geçiş yok (iş akışı izin vermiyor ya da zaten kapalı)";
-  var body=mapper.createObjectNode();
-  body.set("transition",mapper.createObjectNode().put("id",id));
-  try{transport.post(config.baseUrl(),configs.token(),"/rest/api/2/issue/"+key+"/transitions",body);}
-  catch(JiraTransport.Rejected refused){return name+" reddedildi: "+message(refused);}
-  return null;
- }
 
  private void createSubtask(JiraConfigStore.Config config,JiraFieldDefaults defaults,String subtaskType,String taskId,String pbiKey,Map<String,Object> task,Map<String,Object> person,String note){
   String username=Objects.toString(person.get("JIRA_USERNAME"),"");

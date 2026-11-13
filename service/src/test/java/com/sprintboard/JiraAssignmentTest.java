@@ -146,10 +146,17 @@ class JiraAssignmentTest {
  }
 
  /**
-  * Jira refuses to close a parent while a child is open, so the subtasks go first and the PBI
-  * last. The board is the record of what is finished; Jira follows it.
+  * Jira refuses to finish a parent while a child is open, so the subtasks go first. The children
+  * are all of them, not only the ones SprintBoard opened.
   */
  @Test void finishingTheTaskOnTheBoardClosesTheSubtasksAndThenThePbi()throws Exception{
+  when(transport.get(anyString(),anyString(),eq("/rest/api/2/issue/VBCRF-1001"),any()))
+    .thenReturn(mapper.readTree("{\"fields\":{\"status\":{\"statusCategory\":{\"key\":\"indeterminate\"}},"
+      +"\"subtasks\":[{\"key\":\"VBCRF-2001\",\"fields\":{\"status\":{\"statusCategory\":{\"key\":\"indeterminate\"}}}}]}}"))
+    .thenReturn(mapper.readTree("{\"fields\":{\"status\":{\"statusCategory\":{\"key\":\"indeterminate\"}},"
+      +"\"subtasks\":[{\"key\":\"VBCRF-2001\",\"fields\":{\"status\":{\"statusCategory\":{\"key\":\"done\"}}}}]}}"))
+    .thenReturn(mapper.readTree("{\"fields\":{\"status\":{\"statusCategory\":{\"key\":\"done\"}},"
+      +"\"subtasks\":[{\"key\":\"VBCRF-2001\",\"fields\":{\"status\":{\"statusCategory\":{\"key\":\"done\"}}}}]}}"));
   when(transport.get(anyString(),anyString(),contains("/transitions"),any()))
     .thenReturn(mapper.readTree("{\"transitions\":[{\"id\":\"31\",\"name\":\"Done\",\"to\":{\"statusCategory\":{\"key\":\"done\"}}}]}"));
   enableIntegration("5");
@@ -165,18 +172,69 @@ class JiraAssignmentTest {
   drain();
 
   var paths=ArgumentCaptor.forClass(String.class);
-  var body=ArgumentCaptor.forClass(JsonNode.class);
-  verify(transport,times(2)).post(anyString(),anyString(),paths.capture(),body.capture());
+  verify(transport,times(2)).post(anyString(),anyString(),paths.capture(),any());
   assertEquals(List.of("/rest/api/2/issue/VBCRF-2001/transitions","/rest/api/2/issue/VBCRF-1001/transitions"),paths.getAllValues(),
-    "the subtask has to be closed before its parent");
-  assertEquals("31",body.getValue().path("transition").path("id").asText());
+    "the subtask has to be finished before its parent");
   assertEquals("DONE",db.queryForObject("SELECT state FROM jira_task_sync WHERE task_id='task-1'",String.class));
  }
 
- /** A workflow with no way out of the current status is a human decision, not an endless retry. */
- @Test void aWorkflowWithoutAFinishingTransitionIsReportedRatherThanRetried()throws Exception{
+ /**
+  * Workflows usually insist on passing through In Progress, so a missing direct route to Done is
+  * a step to take rather than a reason to give up.
+  */
+ @Test void aWorkflowWithoutADirectRouteGoesThroughInProgressFirst()throws Exception{
+  when(transport.get(anyString(),anyString(),eq("/rest/api/2/issue/VBCRF-1001"),any()))
+    .thenReturn(mapper.readTree("{\"fields\":{\"status\":{\"statusCategory\":{\"key\":\"new\"}},\"subtasks\":[]}}"));
   when(transport.get(anyString(),anyString(),contains("/transitions"),any()))
     .thenReturn(mapper.readTree("{\"transitions\":[{\"id\":\"11\",\"name\":\"In Progress\",\"to\":{\"statusCategory\":{\"key\":\"indeterminate\"}}}]}"));
+  enableIntegration("5");
+  taskWithPbi("active");
+  member("m-ali","Ali","ali.yilmaz");
+  assign("m-ali",8);
+  service.request("task-1");
+  drain();
+  clearInvocations(transport);
+
+  db.update("UPDATE sprint_task SET status='done' WHERE id='task-1'");
+  service.request("task-1");
+  service.syncNext();
+
+  var body=ArgumentCaptor.forClass(JsonNode.class);
+  verify(transport).post(anyString(),anyString(),eq("/rest/api/2/issue/VBCRF-1001/transitions"),body.capture());
+  assertEquals("11",body.getValue().path("transition").path("id").asText(),"the intermediate step is taken first");
+  assertEquals("PENDING",db.queryForObject("SELECT state FROM jira_task_sync WHERE task_id='task-1'",String.class));
+ }
+
+ /** Moving a card to Doing says the work started, and Jira should say the same. */
+ @Test void startingTheWorkOnTheBoardMovesJiraToInProgress()throws Exception{
+  when(transport.get(anyString(),anyString(),eq("/rest/api/2/issue/VBCRF-1001"),any()))
+    .thenReturn(mapper.readTree("{\"fields\":{\"status\":{\"statusCategory\":{\"key\":\"new\"}},\"subtasks\":[]}}"));
+  when(transport.get(anyString(),anyString(),contains("/transitions"),any()))
+    .thenReturn(mapper.readTree("{\"transitions\":[{\"id\":\"11\",\"name\":\"In Progress\",\"to\":{\"statusCategory\":{\"key\":\"indeterminate\"}}},"
+      +"{\"id\":\"31\",\"name\":\"Done\",\"to\":{\"statusCategory\":{\"key\":\"done\"}}}]}"));
+  enableIntegration("5");
+  taskWithPbi("active");
+  member("m-ali","Ali","ali.yilmaz");
+  assign("m-ali",8);
+  service.request("task-1");
+  drain();
+  clearInvocations(transport);
+
+  db.update("UPDATE sprint_task SET status='doing' WHERE id='task-1'");
+  service.request("task-1");
+  service.syncNext();
+
+  var body=ArgumentCaptor.forClass(JsonNode.class);
+  verify(transport).post(anyString(),anyString(),eq("/rest/api/2/issue/VBCRF-1001/transitions"),body.capture());
+  assertEquals("11",body.getValue().path("transition").path("id").asText(),"starting work must not jump to Done");
+ }
+
+ /** A workflow with no way forward is a human decision, not an endless retry. */
+ @Test void aWorkflowWithoutAnyUsefulTransitionIsReportedRatherThanRetried()throws Exception{
+  when(transport.get(anyString(),anyString(),eq("/rest/api/2/issue/VBCRF-1001"),any()))
+    .thenReturn(mapper.readTree("{\"fields\":{\"status\":{\"statusCategory\":{\"key\":\"new\"}},\"subtasks\":[]}}"));
+  when(transport.get(anyString(),anyString(),contains("/transitions"),any()))
+    .thenReturn(mapper.readTree("{\"transitions\":[]}"));
   enableIntegration("5");
   taskWithPbi("active");
   member("m-ali","Ali","ali.yilmaz");
