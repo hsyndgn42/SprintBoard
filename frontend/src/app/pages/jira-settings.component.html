@@ -52,7 +52,7 @@
         <div><dt>Bağlanan kullanıcı</dt><dd>{{ testResult.user }}</dd></div>
         @if (testResult.project) { <div><dt>Proje</dt><dd>{{ testResult.project }}</dd></div> }
         @if (testResult.projectReachable === false) { <div><dt>Proje</dt><dd>{{ testResult.projectError }}</dd></div> }
-        @if (testResult.subtaskTypes?.length) { <div><dt>Alt görev tipleri</dt><dd>@for (type of testResult.subtaskTypes; track type.id) { <span class="subtask-type">{{ type.name }} · <code>{{ type.id }}</code></span> }<small>Alan tanımlarındaki <code>subtaskIssueTypeId</code> değeri bunlardan biri olmalı.</small></dd></div> }
+        @if (testResult.subtaskTypes?.length) { <div><dt>Alt görev tipleri</dt><dd>@for (type of testResult.subtaskTypes; track type.id) { <span class="subtask-type">{{ type.name }} · <code>{{ type.id }}</code></span> }<small>Alan tanımlarındaki <code>subtaskTypeByCategory</code> eşlemesinde her kategori için bunlardan birinin id'si yazılmalı.</small></dd></div> }
       </dl>
     }
 

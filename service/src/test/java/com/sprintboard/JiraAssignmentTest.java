@@ -36,7 +36,7 @@ class JiraAssignmentTest {
 
  void enableIntegration(String subtaskTypeId){
   var fields=new LinkedHashMap<String,Object>();
-  fields.put("subtaskIssueTypeId",subtaskTypeId);
+  fields.put("subtaskTypeByCategory",Map.of("DEV",subtaskTypeId));
   String json;
   try{json=mapper.writeValueAsString(fields);}catch(Exception e){throw new IllegalStateException(e);}
   var input=new LinkedHashMap<String,Object>();
@@ -206,8 +206,8 @@ class JiraAssignmentTest {
   assertEquals("DONE",db.queryForObject("SELECT state FROM jira_task_sync WHERE task_id='task-1'",String.class));
  }
 
- /** Without the subtask type id a wrong guess would litter Jira, so only the owner is written. */
- @Test void anUnsetSubtaskTypeOnlySetsTheOwnerAndSaysWhy(){
+ /** Without a type for this category a wrong guess would litter Jira, so only the owner is written. */
+ @Test void anUnmappedCategoryOnlySetsTheOwnerAndSaysWhy(){
   enableIntegration("");
   taskWithPbi("active");
   member("m-ali","Ali","ali.yilmaz");
@@ -218,7 +218,24 @@ class JiraAssignmentTest {
 
   verify(transport,never()).post(anyString(),anyString(),eq("/rest/api/2/issue"),any());
   assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM jira_subtask_link",Integer.class));
-  assertTrue(note().contains("alt görev"),note());
+  assertTrue(note().contains("DEV"),note());
+ }
+
+ /** Each discipline has its own subtask type, so the category of the work picks it. */
+ @Test void theSubtaskTypeFollowsTheCategoryOfTheWork(){
+  enableIntegration("5");
+  taskWithPbi("active");
+  db.update("UPDATE sprint_task SET task_category='ANALYZE' WHERE id='task-1'");
+  db.update("UPDATE jira_config SET field_defaults='{\"subtaskTypeByCategory\":{\"DEV\":\"5\",\"ANALYZE\":\"7\"}}' WHERE id=1");
+  member("m-ali","Ali","ali.yilmaz");
+  assign("m-ali",8);
+
+  service.request("task-1");
+  drain();
+
+  var body=ArgumentCaptor.forClass(JsonNode.class);
+  verify(transport).post(anyString(),anyString(),eq("/rest/api/2/issue"),body.capture());
+  assertEquals("7",body.getValue().path("fields").path("issuetype").path("id").asText());
  }
 
  @Test void mappingAJiraAccountLaterReconcilesTheOpenTasksOfThatPerson(){

@@ -72,7 +72,7 @@ public class JiraAssignmentService {
 
  private boolean reconcile(JiraConfigStore.Config config,String taskId,String lastAssignee){
   var tasks=db.queryForList("""
-    SELECT t.title,s.status sprint_status,l.jira_issue_key,l.state link_state
+    SELECT t.title,t.task_category,s.status sprint_status,l.jira_issue_key,l.state link_state
     FROM sprint_task t JOIN sprint s ON s.id=t.sprint_id
     LEFT JOIN jira_issue_link l ON l.local_kind='backlog' AND l.local_id=t.backlog_id
     WHERE t.id=?""",taskId);
@@ -111,9 +111,12 @@ public class JiraAssignmentService {
   }
 
   var defaults=new JiraFieldDefaults(mapper,config.fieldDefaults());
-  String subtaskType=defaults.text("subtaskIssueTypeId","");
+  // Jira keeps a separate subtask type per discipline (Sub-Analyze, Sub-Design, Sub-Development),
+  // so the type follows the category of the work rather than being one value for everything.
+  String category=Objects.toString(task.get("TASK_CATEGORY"),"");
+  String subtaskType=defaults.option("subtaskTypeByCategory",category,"");
   if(subtaskType.isBlank()){
-   done(taskId,join(note,"Jira ayarlarında alt görev tipi (subtaskIssueTypeId) girilmediği için alt görev açılmadı."));
+   done(taskId,join(note,"Jira ayarlarında "+(category.isBlank()?"bu kategori":category)+" için alt görev tipi tanımlı değil; alt görev açılmadı."));
    return false;
   }
 
