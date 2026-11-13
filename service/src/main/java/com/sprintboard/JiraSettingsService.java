@@ -52,6 +52,12 @@ public class JiraSettingsService {
     var project=transport.get(c.baseUrl(),token,"/rest/api/2/project/"+c.projectKey(),Map.of());
     result.put("project",project.path("name").asText());
     result.put("projectReachable",true);
+    // The project answer already lists its issue types, and subtaskIssueTypeId has to be
+    // one of them; showing the ids here saves hunting through the Jira administration screens.
+    var subtasks=new ArrayList<Map<String,Object>>();
+    for(var type:project.path("issueTypes"))
+     if(type.path("subtask").asBoolean())subtasks.add(Map.of("id",type.path("id").asText(),"name",type.path("name").asText()));
+    result.put("subtaskTypes",subtasks);
    }catch(IllegalStateException|IllegalArgumentException e){
     result.put("projectReachable",false);
     result.put("projectError",e.getMessage());
