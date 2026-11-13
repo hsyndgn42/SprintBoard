@@ -18,7 +18,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 class JiraPbiTest {
  @TempDir Path folder;
- JdbcTemplate db; JiraConfigStore configs; JiraTransport transport; JiraOutbox outbox; JiraPbiService pbi; JiraSettingsService settings;
+ JdbcTemplate db; JiraConfigStore configs; JiraTransport transport; JiraOutbox outbox; JiraPbiService pbi; JiraSettingsService settings; JiraAssignmentService assignments;
  ObjectMapper mapper=new ObjectMapper();
  Clock clock=Clock.fixed(Instant.parse("2026-10-26T09:00:00Z"),ZoneOffset.UTC);
 
@@ -29,7 +29,8 @@ class JiraPbiTest {
   configs=new JiraConfigStore(db,new JiraSecretVault("",folder.resolve("key").toString()));
   transport=mock(JiraTransport.class);
   outbox=new JiraOutbox(db,configs,clock,mapper);
-  pbi=new JiraPbiService(db,configs,transport,mapper,clock);
+  assignments=new JiraAssignmentService(db,configs,transport,mapper,clock);
+  pbi=new JiraPbiService(db,configs,transport,mapper,clock,assignments);
   settings=new JiraSettingsService(configs,transport,db,mapper,clock);
   when(transport.post(anyString(),anyString(),anyString(),any())).thenReturn(created("VBCRF-1001",9001L));
  }

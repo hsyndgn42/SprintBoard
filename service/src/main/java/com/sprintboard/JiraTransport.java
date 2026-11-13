@@ -74,17 +74,23 @@ public class JiraTransport {
   return URI.create(base+path+suffix);
  }
 
- public JsonNode get(String baseUrl,String token,String path,Map<String,String> query){return call(baseUrl,token,path,query,null);}
- public JsonNode post(String baseUrl,String token,String path,JsonNode body){return call(baseUrl,token,path,Map.of(),body);}
+ public JsonNode get(String baseUrl,String token,String path,Map<String,String> query){return call(baseUrl,token,path,query,null,"GET");}
+ public JsonNode post(String baseUrl,String token,String path,JsonNode body){return call(baseUrl,token,path,Map.of(),body,"POST");}
+ /** Editing an existing issue, which is how an owner changed after creation reaches Jira. */
+ public JsonNode put(String baseUrl,String token,String path,JsonNode body){return call(baseUrl,token,path,Map.of(),body,"PUT");}
 
- private JsonNode call(String baseUrl,String token,String path,Map<String,String> query,JsonNode body){
+ private JsonNode call(String baseUrl,String token,String path,Map<String,String> query,JsonNode body,String method){
   var uri=endpoint(baseUrl,path,query);
   if(token.isBlank())throw new Rejected("Jira kişisel erişim tokenı girilmemiş.");
   throttle();
   try{
    var builder=HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(30)).header("Authorization","Bearer "+token).header("Accept","application/json");
    if(body==null)builder.GET();
-   else builder.header("Content-Type","application/json").POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body),StandardCharsets.UTF_8));
+   else{
+    var json=HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body),StandardCharsets.UTF_8);
+    builder.header("Content-Type","application/json");
+    if("PUT".equals(method))builder.PUT(json);else builder.POST(json);
+   }
    var response=http.send(builder.build(),HttpResponse.BodyHandlers.ofInputStream());
    try(var stream=response.body()){
     if(response.statusCode()==429)throw new RateLimited(response.headers().firstValueAsLong("Retry-After").orElse(5));

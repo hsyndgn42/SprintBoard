@@ -33,9 +33,9 @@ public class WorkspaceService {
   private final WorkScheduleService schedules;
   private final MemberCapacityService memberCapacity;
   private final ParticipationService participation;
-  private final JiraOutbox jiraOutbox; private final JiraSprintService jiraSprints;
+  private final JiraOutbox jiraOutbox; private final JiraSprintService jiraSprints; private final JiraAssignmentService jiraTasks;
 
-  public WorkspaceService(JdbcTemplate jdbc, ObjectMapper mapper, BacklogPlanningService planning, SprintClosureStore closures,DefectService defects,TaskSubtypeService subtypes,SprintFlowService flow,JiraOutbox jiraOutbox,JiraSprintService jiraSprints) {
+  public WorkspaceService(JdbcTemplate jdbc, ObjectMapper mapper, BacklogPlanningService planning, SprintClosureStore closures,DefectService defects,TaskSubtypeService subtypes,SprintFlowService flow,JiraOutbox jiraOutbox,JiraSprintService jiraSprints,JiraAssignmentService jiraTasks) {
     this.jdbc = jdbc;
     this.schedules = new WorkScheduleService(jdbc,mapper);
     this.memberCapacity=new MemberCapacityService(jdbc);
@@ -48,6 +48,7 @@ public class WorkspaceService {
     this.flow = flow;
     this.jiraOutbox = jiraOutbox;
     this.jiraSprints = jiraSprints;
+    this.jiraTasks = jiraTasks;
   }
 
   private static Map<String, Object> map(Object... entries) {
@@ -397,11 +398,12 @@ public class WorkspaceService {
   public List<Map<String, Object>> backlog() {
     var result = jdbc.query("""
       SELECT b.*,t.id task_id,t.sprint_id,t.status task_status,s.status sprint_status,s.name sprint_name,r.title roadmap_title,m.name owner_name,m.active owner_active,
-             j.jira_issue_key,j.state jira_state,j.last_error jira_error,dl.reserve_task_id
+             j.jira_issue_key,j.state jira_state,j.last_error jira_error,dl.reserve_task_id,ts.last_error jira_assign_note
       FROM backlog_item b LEFT JOIN sprint_task t ON t.backlog_id=b.id
       LEFT JOIN sprint s ON s.id=t.sprint_id
       LEFT JOIN member m ON m.id=b.owner_id
       LEFT JOIN jira_issue_link j ON j.local_kind='backlog' AND j.local_id=b.id
+      LEFT JOIN jira_task_sync ts ON ts.task_id=t.id
       LEFT JOIN defect_reserve_link dl ON dl.task_id=t.id
       LEFT JOIN roadmap_item r ON r.id=b.roadmap_id ORDER BY b.created_at DESC,b.id DESC
       """, (rs, row) -> map("id", rs.getString("id"), "roadmapId", rs.getString("roadmap_id"),
@@ -412,6 +414,7 @@ public class WorkspaceService {
         "repeatOfId", rs.getString("repeat_of_id"), "taskId", rs.getString("task_id"), "sprintId", rs.getString("sprint_id"),
         "sprintStatus",rs.getString("sprint_status"),"sprintName",rs.getString("sprint_name"),"taskStatus", rs.getString("task_status"), "roadmapTitle", rs.getString("roadmap_title"),
         "jiraKey",rs.getString("jira_issue_key"),"jiraState",rs.getString("jira_state"),"jiraError",rs.getString("jira_error"),
+        "jiraAssignNote",Objects.toString(rs.getString("jira_assign_note"),""),
         "supportScoped","DEFECT".equals(rs.getString("task_category"))&&rs.getString("reserve_task_id")!=null,
         "priority",rs.getString("priority"),"ownerId",rs.getString("owner_id"),"ownerName",rs.getString("owner_name"),"ownerActive",rs.getBoolean("owner_active")));
     defects.enrich(result,"id");
@@ -451,7 +454,7 @@ public class WorkspaceService {
     return jdbc.query("SELECT * FROM member ORDER BY active DESC,name", (rs, row) -> map("id", rs.getString("id"),
         "name", rs.getString("name"), "title", rs.getString("title"), "role", rs.getString("role"),
         "teamRole", rs.getString("team_role"), "engagement", rs.getString("engagement"), "active", rs.getBoolean("active") ? 1 : 0,
-        "joinedOn", date(rs, "joined_on"), "leftOn", date(rs, "left_on")));
+        "joinedOn", date(rs, "joined_on"), "leftOn", date(rs, "left_on"), "jiraUsername", Objects.toString(rs.getString("jira_username"), "")));
   }
   private boolean isSupport(Map<String, Object> member) {
     return "support".equalsIgnoreCase(String.valueOf(member.get("engagement")));
@@ -478,12 +481,20 @@ public class WorkspaceService {
     String engagement = engagement(input);
     String newId = id("member");
     String joinedOn = text(input, "joinedOn");
-    jdbc.update("INSERT INTO member VALUES (?,?,?,?,?,?,?,?,?)", newId, name, text(input, "title"),
+    jdbc.update("INSERT INTO member(id,name,title,role,team_role,engagement,active,joined_on,left_on,jira_username) VALUES (?,?,?,?,?,?,?,?,?,?)", newId, name, text(input, "title"),
         text(input, "role"), text(input, "teamRole"), engagement,
-        true, joinedOn.isBlank() ? null : java.sql.Date.valueOf(joinedOn), null);
+        true, joinedOn.isBlank() ? null : java.sql.Date.valueOf(joinedOn), null, jiraUsername(input));
     participation.initialize(newId,joinedOn);
     audit("member", newId, "created", map("name", name));
     return map("id", newId, "name", name, "active", 1);
+  }
+  /** Jira login names have no spaces, so a pasted display name is refused instead of failing later. */
+  private String jiraUsername(Map<String, Object> input) {
+    String value = text(input, "jiraUsername").trim();
+    if (value.isEmpty()) return "";
+    if (value.length() > 100 || !value.matches("[A-Za-z0-9._@-]+"))
+      throw new IllegalArgumentException("Jira kullanıcı adı boşluk içeremez; Jira profilindeki kullanıcı adını girin.");
+    return value;
   }
   private String engagement(Map<String, Object> input) {
     String value = text(input, "engagement");
@@ -504,8 +515,10 @@ public class WorkspaceService {
       throw new IllegalArgumentException("Üye bilgilerini ve alan uzunluklarını kontrol edin.");
     String original=jdbc.queryForObject("SELECT joined_on FROM member WHERE id=?",String.class,memberId);
     if(!Objects.equals(original,joinedOn.isBlank()?null:joinedOn))throw new IllegalArgumentException("Katılım tarihini Katılım geçmişi penceresinden düzenleyin.");
-    jdbc.update("UPDATE member SET name=?,title=?,role=?,team_role=?,engagement=? WHERE id=?",name,title,role,teamRole,engagement(input),memberId);
+    jdbc.update("UPDATE member SET name=?,title=?,role=?,team_role=?,engagement=?,jira_username=? WHERE id=?",name,title,role,teamRole,engagement(input),jiraUsername(input),memberId);
     audit("member", memberId, "updated", map("name", name));
+    // A renamed Jira user means every open task of this person has the wrong owner in Jira.
+    jiraTasks.memberChanged(memberId);
     return team().stream().filter(row -> memberId.equals(row.get("id"))).findFirst().orElseThrow();
   }
   @Transactional
@@ -555,6 +568,7 @@ public class WorkspaceService {
       jdbc.update("UPDATE backlog_item SET estimated_hours=? WHERE id=(SELECT backlog_id FROM sprint_task WHERE id=?)", totalHours, taskId);
     }
     audit("task", taskId, "assignments-replaced", map("previousAssignments",previousAssignments,"assignments", normalized));
+    jiraTasks.request(taskId);
     return map("taskId", taskId, "assignments", normalized);
   }
   public List<Map<String, Object>> leaves() {
@@ -1391,6 +1405,10 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
     TaskActivity.record(jdbc,mapper,id,"removed-from-sprint",map("reason",reason,"replacementTaskId",replacementId));
     jdbc.update("DELETE FROM task_blocker WHERE task_id=?",id);
     jdbc.update("DELETE FROM assignment WHERE task_id=?",id);
+    // The Jira subtasks stay where they are; only the local record of them goes, because the
+    // work left the sprint here and nobody can tell from here whether Jira still needs it.
+    jdbc.update("DELETE FROM jira_subtask_link WHERE task_id=?",id);
+    jdbc.update("DELETE FROM jira_task_sync WHERE task_id=?",id);
     jdbc.update("DELETE FROM sprint_task WHERE id=?",id);
     jdbc.update("UPDATE backlog_item SET state='Ready' WHERE id=?",task.get("backlogId"));
     audit("task",id,"removed-from-sprint",map("sprintId",sprintId,"reason",reason,"task",task));

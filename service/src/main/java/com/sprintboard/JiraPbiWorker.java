@@ -12,8 +12,8 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class JiraPbiWorker {
- private final JiraPbiService pbi; private final JiraSprintService sprints; private final boolean enabled;
- public JiraPbiWorker(JiraPbiService pbi,JiraSprintService sprints,@Value("${sprintboard.jira.worker-enabled:true}") boolean enabled){this.pbi=pbi;this.sprints=sprints;this.enabled=enabled;}
+ private final JiraPbiService pbi; private final JiraSprintService sprints; private final JiraAssignmentService assignments; private final boolean enabled;
+ public JiraPbiWorker(JiraPbiService pbi,JiraSprintService sprints,JiraAssignmentService assignments,@Value("${sprintboard.jira.worker-enabled:true}") boolean enabled){this.pbi=pbi;this.sprints=sprints;this.assignments=assignments;this.enabled=enabled;}
 
  @Scheduled(fixedDelay=2000,initialDelay=20000) public void scheduled(){if(enabled)tick();}
 
@@ -21,6 +21,9 @@ public class JiraPbiWorker {
   // PBIs come first: a sprint cannot be filled with issues that do not exist yet.
   try{if(pbi.sendNext())return;}
   catch(RuntimeException unexpected){return;/* the row keeps its own error state; the next tick retries */}
+  // Owners and subtasks need the PBI to exist but not the sprint, so they are tried before it.
+  try{if(assignments.syncNext())return;}
+  catch(RuntimeException unexpected){return;/* the task row keeps its own error state */}
   try{sprints.syncNext();}
   catch(RuntimeException unexpected){/* the sprint row keeps its own error state */}
  }

@@ -58,7 +58,7 @@ export interface RoadmapItem {
 }
 export interface BacklogItem {
   sprintStatus?:string|null;sprintName?:string|null;
-  jiraKey?:string|null;jiraState?:string|null;jiraError?:string|null;
+  jiraKey?:string|null;jiraState?:string|null;jiraError?:string|null;jiraAssignNote?:string;
   supportScoped?:boolean;defectKeys?:string[];
   defect?:DefectDetails;
   priority: 'UNSET' | 'URGENT' | 'HIGH' | 'NORMAL' | 'LOW'; ownerId: string | null; ownerName: string | null; ownerActive: boolean;
@@ -75,7 +75,7 @@ export interface TeamMember {
   photoDataUrl?:string|null;
   participationCount?:number; participationJoinedOn?:string|null; participationLeftOn?:string|null; participationClosed?:boolean;
   id: string; name: string; title: string; role: string; teamRole: string; engagement: string;
-  active: number; joinedOn: string | null; leftOn: string | null;
+  active: number; joinedOn: string | null; leftOn: string | null; jiraUsername?: string;
 }
 export interface LeaveRecord { leaveType: "UNSPECIFIED" | "COMPANY_GRANTED" | "ANNUAL" | "OVERTIME"; entitlementEffect: string; overtimeHours: number; overtimeAccounting: string; id: string; memberId: string; memberName: string; sprintName: string; days: number; precision: string; status: string; sprintId: string; start: string | null; end: string | null }
 export interface OvertimeBalance { memberId: string; memberName: string; openingHours: number; openingSprint: string | null; openingSprintNumber: number | null; earnedHours: number; manualUsedHours: number; leaveUsedHours: number; balanceHours: number; unknownLeaves: number; warnings: string[] }

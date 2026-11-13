@@ -20,9 +20,9 @@ public class JiraPbiService {
  private static final int MAX_ATTEMPTS=8;
  private static final long[] BACKOFF_SECONDS={60,300,900,1800,3600,7200,14400,28800};
 
- private final JdbcTemplate db; private final JiraConfigStore configs; private final JiraTransport transport; private final ObjectMapper mapper; private final Clock clock;
- public JiraPbiService(JdbcTemplate db,JiraConfigStore configs,JiraTransport transport,ObjectMapper mapper,Clock clock){
-  this.db=db;this.configs=configs;this.transport=transport;this.mapper=mapper;this.clock=clock;
+ private final JdbcTemplate db; private final JiraConfigStore configs; private final JiraTransport transport; private final ObjectMapper mapper; private final Clock clock; private final JiraAssignmentService assignments;
+ public JiraPbiService(JdbcTemplate db,JiraConfigStore configs,JiraTransport transport,ObjectMapper mapper,Clock clock,JiraAssignmentService assignments){
+  this.db=db;this.configs=configs;this.transport=transport;this.mapper=mapper;this.clock=clock;this.assignments=assignments;
  }
 
  /** One queued item per call so the caller controls the one-request-per-second pacing. */
@@ -55,6 +55,8 @@ public class JiraPbiService {
      created.path("id").asLong(),key,now(),linkId);
    audit(backlogId,"pbi-created",Map.of("pbiKey",key));
    linkDefects(config,item,key,backlogId);
+   // The people were chosen before this PBI existed, so the owner is written in the next pass.
+   for(String taskId:db.queryForList("SELECT id FROM sprint_task WHERE backlog_id=?",String.class,backlogId))assignments.request(taskId);
   }catch(JiraTransport.RateLimited waiting){
    defer(linkId,attempts,waiting.seconds,"Jira istek sınırı; otomatik yeniden denenecek.");
   }catch(JiraTransport.Rejected rejected){

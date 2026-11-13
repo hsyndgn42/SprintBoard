@@ -1,0 +1,209 @@
+package com.sprintboard;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.sql.Timestamp;
+import java.time.Clock;
+import java.util.*;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+
+/**
+ * Keeps the owner of a Jira PBI, and one subtask per assigned person, in step with the plan.
+ *
+ * This cannot be done while the PBI is created. A backlog item reaches Jira the moment it enters a
+ * sprint, but the people are chosen afterwards on the planning page, and they keep changing while
+ * the sprint runs. So the work is reconciled: every assignment change marks the task, and each tick
+ * performs at most one Jira request until Jira matches the plan.
+ *
+ * A person who left the task keeps their subtask. Jira subtasks carry worklogs and comments that
+ * only their owner can judge, so the subtask is commented and released instead of deleted.
+ */
+@Service
+public class JiraAssignmentService {
+ private static final int MAX_ATTEMPTS=8;
+ private static final long[] BACKOFF_SECONDS={60,300,900,1800,3600,7200,14400,28800};
+ /** Jira rejects a summary over 255 characters, and the name takes part of the budget. */
+ private static final int SUMMARY_LIMIT=250;
+
+ private final JdbcTemplate db; private final JiraConfigStore configs; private final JiraTransport transport; private final ObjectMapper mapper; private final Clock clock;
+ public JiraAssignmentService(JdbcTemplate db,JiraConfigStore configs,JiraTransport transport,ObjectMapper mapper,Clock clock){
+  this.db=db;this.configs=configs;this.transport=transport;this.mapper=mapper;this.clock=clock;
+ }
+
+ /** Marks one task as needing a Jira pass. Safe to call repeatedly; the pass itself is idempotent. */
+ public void request(String taskId){
+  if(taskId==null||taskId.isBlank())return;
+  if(!configs.load().enabled())return;
+  if(db.queryForObject("SELECT COUNT(*) FROM sprint_task WHERE id=?",Integer.class,taskId)==0)return;
+  db.update("MERGE INTO jira_task_sync(task_id,state,attempts,last_error,next_attempt_at,updated_at) KEY(task_id) "+
+    "VALUES(?,'PENDING',0,'',NULL,?)",taskId,now());
+ }
+
+ /** A renamed or newly mapped Jira account changes the owner of everything this person is on. */
+ public void memberChanged(String memberId){
+  if(memberId==null||memberId.isBlank())return;
+  if(!configs.load().enabled())return;
+  for(String taskId:db.queryForList("""
+    SELECT a.task_id FROM assignment a JOIN sprint_task t ON t.id=a.task_id JOIN sprint s ON s.id=t.sprint_id
+    WHERE a.member_id=? AND s.status IN ('active','planned')""",String.class,memberId))request(taskId);
+ }
+
+ /** One unit of work per call so the whole application stays inside Jira's request budget. */
+ public boolean syncNext(){
+  var config=configs.load();
+  if(!config.enabled())return false;
+  var due=db.queryForList("SELECT task_id,attempts,assignee FROM jira_task_sync WHERE state='PENDING' AND (next_attempt_at IS NULL OR next_attempt_at<=?) ORDER BY updated_at LIMIT 1",now());
+  if(due.isEmpty())return false;
+  var row=due.getFirst();
+  String taskId=String.valueOf(row.get("TASK_ID"));
+  int attempts=row.get("ATTEMPTS") instanceof Number n?n.intValue():0;
+  try{
+   return reconcile(config,taskId,Objects.toString(row.get("ASSIGNEE"),""));
+  }catch(JiraTransport.RateLimited waiting){
+   defer(taskId,waiting.seconds,"Jira istek sınırı; otomatik yeniden denenecek.");return true;
+  }catch(JiraTransport.Rejected rejected){
+   fail(taskId,message(rejected));return true;
+  }catch(RuntimeException failure){
+   if(attempts+1>=MAX_ATTEMPTS)fail(taskId,message(failure));
+   else defer(taskId,BACKOFF_SECONDS[Math.min(attempts,BACKOFF_SECONDS.length-1)],message(failure));
+   return true;
+  }
+ }
+
+ private boolean reconcile(JiraConfigStore.Config config,String taskId,String lastAssignee){
+  var tasks=db.queryForList("""
+    SELECT t.title,s.status sprint_status,l.jira_issue_key,l.state link_state
+    FROM sprint_task t JOIN sprint s ON s.id=t.sprint_id
+    LEFT JOIN jira_issue_link l ON l.local_kind='backlog' AND l.local_id=t.backlog_id
+    WHERE t.id=?""",taskId);
+  // The task was removed from the sprint between the request and this pass.
+  if(tasks.isEmpty()){db.update("DELETE FROM jira_task_sync WHERE task_id=?",taskId);return false;}
+  var task=tasks.getFirst();
+  String linkState=Objects.toString(task.get("LINK_STATE"),""),pbiKey=Objects.toString(task.get("JIRA_ISSUE_KEY"),"");
+  // Support-scoped defects and anything else that never reaches Jira have nothing to own.
+  if(linkState.isBlank()){db.update("DELETE FROM jira_task_sync WHERE task_id=?",taskId);return false;}
+  if(!"SENT".equals(linkState)||pbiKey.isBlank()){defer(taskId,60,"PBI henüz açılmadı; açılınca atamalar Jira'ya yazılacak.");return false;}
+  // A finished sprint is a record, not a plan; its owners are whatever Jira ended up with.
+  if(!List.of("active","planned").contains(Objects.toString(task.get("SPRINT_STATUS"),""))){done(taskId,"");return false;}
+
+  var assigned=db.queryForList("""
+    SELECT a.member_id,a.estimated_hours,m.name,m.jira_username FROM assignment a JOIN member m ON m.id=a.member_id
+    WHERE a.task_id=? AND a.support_only=FALSE ORDER BY a.estimated_hours DESC,m.name""",taskId);
+  var usable=new ArrayList<Map<String,Object>>();
+  var unmapped=new ArrayList<String>();
+  for(var person:assigned){
+   if(Objects.toString(person.get("JIRA_USERNAME"),"").isBlank())unmapped.add(Objects.toString(person.get("NAME"),""));
+   else usable.add(person);
+  }
+  String note=unmapped.isEmpty()?"":"Jira kullanıcı adı girilmemiş: "+String.join(", ",unmapped)+". Üyeler sayfasından ekleyin.";
+
+  // The owner carries the PBI, so the person with the largest share of the work takes it.
+  String owner=usable.isEmpty()?"":Objects.toString(usable.getFirst().get("JIRA_USERNAME"),"");
+  if(!owner.equals(lastAssignee)){
+   var fields=mapper.createObjectNode();
+   if(owner.isBlank())fields.putNull("assignee");
+   else fields.set("assignee",mapper.createObjectNode().put("name",owner));
+   var body=mapper.createObjectNode();body.set("fields",fields);
+   transport.put(config.baseUrl(),configs.token(),"/rest/api/2/issue/"+pbiKey,body);
+   db.update("UPDATE jira_task_sync SET assignee=?,attempts=0,last_error=?,next_attempt_at=NULL,updated_at=? WHERE task_id=?",owner,note,now(),taskId);
+   audit(taskId,"jira-assignee-set",Map.of("pbiKey",pbiKey,"assignee",owner));
+   return true;
+  }
+
+  var defaults=new JiraFieldDefaults(mapper,config.fieldDefaults());
+  String subtaskType=defaults.text("subtaskIssueTypeId","");
+  if(subtaskType.isBlank()){
+   done(taskId,join(note,"Jira ayarlarında alt görev tipi (subtaskIssueTypeId) girilmediği için alt görev açılmadı."));
+   return false;
+  }
+
+  var known=new HashSet<>(db.queryForList("SELECT member_id FROM jira_subtask_link WHERE task_id=?",String.class,taskId));
+  for(var person:usable){
+   String memberId=Objects.toString(person.get("MEMBER_ID"),"");
+   if(known.contains(memberId))continue;
+   createSubtask(config,subtaskType,taskId,pbiKey,Objects.toString(task.get("TITLE"),""),person,note);
+   return true;
+  }
+
+  var wanted=new HashSet<String>();
+  for(var person:usable)wanted.add(Objects.toString(person.get("MEMBER_ID"),""));
+  for(var link:db.queryForList("SELECT id,member_id,jira_issue_key FROM jira_subtask_link WHERE task_id=?",taskId)){
+   String memberId=Objects.toString(link.get("MEMBER_ID"),"");
+   if(wanted.contains(memberId))continue;
+   release(config,taskId,link,note);
+   return true;
+  }
+
+  done(taskId,note);
+  return false;
+ }
+
+ private void createSubtask(JiraConfigStore.Config config,String subtaskType,String taskId,String pbiKey,String title,Map<String,Object> person,String note){
+  String name=Objects.toString(person.get("NAME"),""),username=Objects.toString(person.get("JIRA_USERNAME"),"");
+  double hours=person.get("ESTIMATED_HOURS") instanceof Number n?n.doubleValue():0;
+  var fields=mapper.createObjectNode();
+  fields.set("project",mapper.createObjectNode().put("key",config.projectKey()));
+  fields.set("parent",mapper.createObjectNode().put("key",pbiKey));
+  fields.set("issuetype",mapper.createObjectNode().put("id",subtaskType));
+  fields.put("summary",summary(name,title));
+  fields.set("assignee",mapper.createObjectNode().put("name",username));
+  fields.put("description","SprintBoard planı: "+trim(hours)+" saat. Ana kayıt: "+pbiKey);
+  var body=mapper.createObjectNode();body.set("fields",fields);
+  var created=transport.post(config.baseUrl(),configs.token(),"/rest/api/2/issue",body);
+  String key=created.path("key").asText();
+  if(key.isBlank())throw new IllegalStateException("Alt görev anahtarı dönmedi.");
+  db.update("INSERT INTO jira_subtask_link(id,task_id,member_id,jira_issue_id,jira_issue_key,created_at) VALUES(?,?,?,?,?,?)",
+    "jirasub-"+UUID.randomUUID(),taskId,person.get("MEMBER_ID"),created.path("id").asLong(),key,now());
+  db.update("UPDATE jira_task_sync SET attempts=0,last_error=?,next_attempt_at=NULL,updated_at=? WHERE task_id=?",note,now(),taskId);
+  audit(taskId,"jira-subtask-created",Map.of("pbiKey",pbiKey,"subtaskKey",key,"assignee",username));
+ }
+
+ /**
+  * The person is off the task here, but their subtask may already hold logged work, so Jira is
+  * told what happened and a human decides. The local link goes either way: if they come back, a
+  * fresh subtask is opened rather than silently reviving one somebody may have closed.
+  */
+ private void release(JiraConfigStore.Config config,String taskId,Map<String,Object> link,String note){
+  String key=Objects.toString(link.get("JIRA_ISSUE_KEY"),"");
+  if(!key.isBlank()){
+   var body=mapper.createObjectNode();
+   body.put("body","SprintBoard: bu iş artık bu kişiye atanmıyor. Alt görev otomatik kapatılmaz; gerekiyorsa Jira'dan kapatın.");
+   try{transport.post(config.baseUrl(),configs.token(),"/rest/api/2/issue/"+key+"/comment",body);}
+   catch(JiraTransport.Rejected gone){/* a deleted or moved subtask must not block the rest */}
+  }
+  db.update("DELETE FROM jira_subtask_link WHERE id=?",link.get("ID"));
+  db.update("UPDATE jira_task_sync SET attempts=0,last_error=?,next_attempt_at=NULL,updated_at=? WHERE task_id=?",note,now(),taskId);
+  audit(taskId,"jira-subtask-released",Map.of("subtaskKey",key,"memberId",Objects.toString(link.get("MEMBER_ID"),"")));
+ }
+
+ static String summary(String name,String title){
+  String text=(name.isBlank()?"":name+" — ")+title;
+  return text.length()>SUMMARY_LIMIT?text.substring(0,SUMMARY_LIMIT):text;
+ }
+ private static String trim(double hours){return hours==Math.rint(hours)?String.valueOf((long)hours):String.valueOf(hours);}
+ private static String join(String first,String second){return first.isBlank()?second:first+" "+second;}
+
+ private void done(String taskId,String note){
+  db.update("UPDATE jira_task_sync SET state='DONE',attempts=0,last_error=?,next_attempt_at=NULL,updated_at=? WHERE task_id=?",cut(note),now(),taskId);
+ }
+ private void fail(String taskId,String reason){
+  db.update("UPDATE jira_task_sync SET state='FAILED',attempts=attempts+1,last_error=?,next_attempt_at=NULL,updated_at=? WHERE task_id=?",cut(reason),now(),taskId);
+  audit(taskId,"jira-assignment-failed",Map.of("error",cut(reason)));
+ }
+ private void defer(String taskId,long seconds,String reason){
+  db.update("UPDATE jira_task_sync SET attempts=attempts+1,last_error=?,next_attempt_at=?,updated_at=? WHERE task_id=?",
+    cut(reason),clock.instant().plusSeconds(seconds).toString(),now(),taskId);
+ }
+ private void audit(String taskId,String action,Map<String,Object> detail){
+  try{
+   var details=new LinkedHashMap<String,Object>(detail);details.put("actor","system");
+   db.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json) VALUES(?,?,?,?,?)",Timestamp.from(clock.instant()),"jira",taskId,action,mapper.writeValueAsString(details));
+  }catch(Exception ignored){/* an audit gap must not undo a successful send */}
+ }
+ private static String cut(String text){return text==null?"":text.length()>900?text.substring(0,900):text;}
+ private static String message(RuntimeException failure){
+  String text=failure.getMessage();
+  return text==null||text.isBlank()?"Bilinmeyen hata":cut(text);
+ }
+ private String now(){return clock.instant().toString();}
+}

@@ -25,6 +25,7 @@ public class JiraConfigStore {
   "epicExtraFields":{"customfield_30186":{"id":"33344"}},
   "tcTaskFieldId":"customfield_10356","defaultTcTaskId":"",
   "defectProjectKey":"TDEF","defectLinkType":"Relates",
+  "subtaskIssueTypeId":"",
   "kpiIssueKey":"RRCA-11438","checklistOptionId":"39621","fallbackEpicKey":""}""";
 
  private final JdbcTemplate db; private final JiraSecretVault vault;

@@ -50,6 +50,7 @@ import { SbStateComponent } from '../shared/sb-state.component';
           <label class="field">Katılım<select name="engagement" [(ngModel)]="draft.engagement"><option value="CORE">Çekirdek ekip</option><option value="SUPPORT">Support</option></select></label></div>
         <label class="field">Takım sorumluluğu<input name="role" [(ngModel)]="draft.role" maxlength="40" placeholder="Member, Lead, Scrum Master"></label>
         <label class="field">Takıma katılım tarihi<input type="date" name="joinedOn" [(ngModel)]="draft.joinedOn" [disabled]="!!editingId"></label>
+        <label class="field">Jira kullanıcı adı<input name="jiraUsername" [(ngModel)]="draft.jiraUsername" maxlength="100" placeholder="ornek.kullanici"><small>Jira PBI'si bu kişiye atanır ve altında alt görev açılır. Jira profilindeki kullanıcı adını girin; boş bırakılırsa Jira'da atama yapılmaz.</small></label>
         @if (editingId) { <p class="data-note">Dönemleri Katılım geçmişi penceresinden düzenleyin. Ayrılan günleri Sprint → Kapasite sekmesinde belirleyin.</p> }
       @if (error) { <p class="notice warn" role="alert">{{ error }}</p> }</div><footer><button data-modal-dismiss type="button" class="btn" (click)="closeForm()">Vazgeç</button><button type="submit" class="btn primary" [disabled]="saving">{{ editingId ? 'Değişiklikleri kaydet' : 'Üye ekle' }}</button></footer></form></div> }
   `,
@@ -77,7 +78,7 @@ export class TeamComponent implements OnInit {
   query = '';
   roleFilter = 'all';
   statusFilter = 'active';
-  draft = { name: '', title: '', role: 'Member', teamRole: 'DEVELOPER', engagement: 'CORE', joinedOn: '' };
+  draft = { name: '', title: '', role: 'Member', teamRole: 'DEVELOPER', engagement: 'CORE', joinedOn: '', jiraUsername: '' };
   formatDate = formatDate;
   get activeCount(): number { return this.members.filter(item => !!item.active).length; }
   get supportCount(): number { return this.members.filter(item => !!item.active && /support|destek|external|adjacent/i.test(`${item.engagement} ${item.teamRole}`)).length; }
@@ -100,8 +101,8 @@ export class TeamComponent implements OnInit {
   async ngOnInit(): Promise<void> { await this.load(); }
   async load(): Promise<void> { try { this.members = await this.api.get<TeamMember[]>('/team'); this.error = ''; } catch (error) { this.error = String(error); } finally { this.cdr.detectChanges(); } }
   openCreate(): void { this.closeForm(); this.savedMessage = ''; this.editingId = null; this.formOpen = true; this.cdr.detectChanges(); }
-  edit(member: TeamMember): void { this.savedMessage = ''; this.editingId = member.id; this.draft = { name: member.name, title: member.title, role: member.role, teamRole: member.teamRole || 'OTHER', engagement: member.engagement.toUpperCase(), joinedOn: member.joinedOn || '' }; this.formOpen = true; this.cdr.detectChanges(); }
-  closeForm(): void { this.formOpen = false; this.editingId = null; this.draft = { name: '', title: '', role: 'Member', teamRole: 'DEVELOPER', engagement: 'CORE', joinedOn: '' }; this.cdr.detectChanges(); }
+  edit(member: TeamMember): void { this.savedMessage = ''; this.editingId = member.id; this.draft = { name: member.name, title: member.title, role: member.role, teamRole: member.teamRole || 'OTHER', engagement: member.engagement.toUpperCase(), joinedOn: member.joinedOn || '', jiraUsername: member.jiraUsername || '' }; this.formOpen = true; this.cdr.detectChanges(); }
+  closeForm(): void { this.formOpen = false; this.editingId = null; this.draft = { name: '', title: '', role: 'Member', teamRole: 'DEVELOPER', engagement: 'CORE', joinedOn: '', jiraUsername: '' }; this.cdr.detectChanges(); }
   async save(): Promise<void> { this.saving = true; this.error = ''; this.savedMessage = ''; try {
     if (this.editingId) { const updated = await this.api.put<TeamMember>(`/team/${encodeURIComponent(this.editingId)}`, this.draft); this.members = this.members.map(member => member.id === updated.id ? updated : member); }
     else { await this.api.post('/team', this.draft); this.members = await this.api.get<TeamMember[]>('/team'); }
