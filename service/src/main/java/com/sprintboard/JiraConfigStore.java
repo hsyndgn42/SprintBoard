@@ -26,6 +26,7 @@ public class JiraConfigStore {
   "tcTaskFieldId":"customfield_10356","defaultTcTaskId":"",
   "defectProjectKey":"TDEF","defectLinkType":"Relates",
   "subtaskTypeByCategory":{"ANALYZE":"","DESIGN":"","DEV":"","TEST":"","DEFECT":"","BAU":"","OTHER":""},
+  "bauSubtaskUsername":"",
   "subtaskExtraFields":{},
   "kpiIssueKey":"RRCA-11438","checklistOptionId":"39621","fallbackEpicKey":""}""";
 

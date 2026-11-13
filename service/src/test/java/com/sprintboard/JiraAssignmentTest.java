@@ -36,9 +36,11 @@ class JiraAssignmentTest {
   when(transport.get(anyString(),anyString(),anyString(),any())).thenReturn(mapper.readTree("{\"issues\":[]}"));
  }
 
- void enableIntegration(String subtaskTypeId){
+ void enableIntegration(String subtaskTypeId){enableIntegration(subtaskTypeId,"");}
+ void enableIntegration(String subtaskTypeId,String bauUsername){
   var fields=new LinkedHashMap<String,Object>();
-  fields.put("subtaskTypeByCategory",Map.of("DEV",subtaskTypeId));
+  fields.put("subtaskTypeByCategory",Map.of("DEV",subtaskTypeId,"BAU",subtaskTypeId));
+  fields.put("bauSubtaskUsername",bauUsername);
   String json;
   try{json=mapper.writeValueAsString(fields);}catch(Exception e){throw new IllegalStateException(e);}
   var input=new LinkedHashMap<String,Object>();
@@ -190,6 +192,27 @@ class JiraAssignmentTest {
   verify(transport,never()).post(anyString(),anyString(),contains("/transitions"),any());
   assertEquals("DONE",db.queryForObject("SELECT state FROM jira_task_sync WHERE task_id='task-1'",String.class));
   assertTrue(note().contains("VBCRF-1001"),note());
+ }
+
+ /**
+  * Routine work is shared by everyone, so a subtask per member would be the same chore copied
+  * across the board. One person keeps the record of it.
+  */
+ @Test void routineWorkGetsOneSubtaskForTheNominatedPersonOnly(){
+  enableIntegration("5","ali.yilmaz");
+  taskWithPbi("active");
+  db.update("UPDATE sprint_task SET task_category='BAU',task_subtype='MEETING' WHERE id='task-1'");
+  db.update("UPDATE backlog_item SET task_category='BAU',task_subtype='MEETING' WHERE id='backlog-1'");
+  member("m-ali","Ali","ali.yilmaz");
+  member("m-can","Can","can.demir");
+  assign("m-ali",4);
+  assign("m-can",12);
+
+  service.request("task-1");
+  drain();
+
+  verify(transport,times(1)).post(anyString(),anyString(),eq("/rest/api/2/issue"),any());
+  assertEquals("m-ali",db.queryForObject("SELECT member_id FROM jira_subtask_link WHERE task_id='task-1'",String.class));
  }
 
  /** A second pass must cost nothing, because the worker reaches every task again and again. */

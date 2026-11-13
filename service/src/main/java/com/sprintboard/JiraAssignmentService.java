@@ -135,9 +135,21 @@ public class JiraAssignmentService {
    return false;
   }
 
+  // Routine work is shared by the whole team, so a subtask for every member would bury the board
+  // in copies of the same chore. One person keeps the record of it.
+  List<Map<String,Object>> subtaskPeople=usable;
+  if("BAU".equals(category)){
+   String only=defaults.text("bauSubtaskUsername","");
+   if(only.isBlank()){
+    done(taskId,join(note,"Jira ayarlarında bauSubtaskUsername tanımlı değil; BAU işi için alt görev açılmadı."));
+    return false;
+   }
+   subtaskPeople=usable.stream().filter(p->only.equalsIgnoreCase(Objects.toString(p.get("JIRA_USERNAME"),""))).toList();
+  }
+
   var known=new HashSet<>(db.queryForList("SELECT member_id FROM jira_subtask_link WHERE task_id=?",String.class,taskId));
   var missing=new ArrayList<Map<String,Object>>();
-  for(var person:usable)if(!known.contains(Objects.toString(person.get("MEMBER_ID"),"")))missing.add(person);
+  for(var person:subtaskPeople)if(!known.contains(Objects.toString(person.get("MEMBER_ID"),"")))missing.add(person);
 
   // Somebody may already have a subtask opened by hand, and a second one would be noise nobody
   // asked for. Jira is asked once per task what hangs under the PBI before anything is created.
@@ -149,7 +161,7 @@ public class JiraAssignmentService {
   }
 
   var wanted=new HashSet<String>();
-  for(var person:usable)wanted.add(Objects.toString(person.get("MEMBER_ID"),""));
+  for(var person:subtaskPeople)wanted.add(Objects.toString(person.get("MEMBER_ID"),""));
   for(var link:db.queryForList("SELECT id,member_id,jira_issue_key FROM jira_subtask_link WHERE task_id=?",taskId)){
    String memberId=Objects.toString(link.get("MEMBER_ID"),"");
    if(wanted.contains(memberId))continue;
