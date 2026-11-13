@@ -31,7 +31,7 @@ class JiraPbiTest {
   outbox=new JiraOutbox(db,configs,clock,mapper);
   assignments=new JiraAssignmentService(db,configs,transport,mapper,clock);
   pbi=new JiraPbiService(db,configs,transport,mapper,clock,assignments);
-  settings=new JiraSettingsService(configs,transport,db,mapper,clock);
+  settings=new JiraSettingsService(configs,transport,db,mapper,clock,new JiraAssignmentService(db,configs,transport,mapper,clock));
   when(transport.post(anyString(),anyString(),anyString(),any())).thenReturn(created("VBCRF-1001",9001L));
  }
 

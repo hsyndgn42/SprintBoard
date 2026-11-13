@@ -39,6 +39,15 @@ public class JiraAssignmentService {
     "VALUES(?,'PENDING',0,'',NULL,?)",taskId,now());
  }
 
+ /**
+  * Gives up on nothing permanently. A rejection usually means a field the settings did not know
+  * about, so once the settings change the failed tasks are queued again rather than needing
+  * somebody to touch every assignment by hand.
+  */
+ public int retryFailed(){
+  return db.update("UPDATE jira_task_sync SET state='PENDING',attempts=0,next_attempt_at=NULL,updated_at=? WHERE state='FAILED'",now());
+ }
+
  /** A renamed or newly mapped Jira account changes the owner of everything this person is on. */
  public void memberChanged(String memberId){
   if(memberId==null||memberId.isBlank())return;
@@ -52,13 +61,13 @@ public class JiraAssignmentService {
  public boolean syncNext(){
   var config=configs.load();
   if(!config.enabled())return false;
-  var due=db.queryForList("SELECT task_id,attempts,assignee FROM jira_task_sync WHERE state='PENDING' AND (next_attempt_at IS NULL OR next_attempt_at<=?) ORDER BY updated_at LIMIT 1",now());
+  var due=db.queryForList("SELECT task_id,attempts,assignee,adopted FROM jira_task_sync WHERE state='PENDING' AND (next_attempt_at IS NULL OR next_attempt_at<=?) ORDER BY updated_at LIMIT 1",now());
   if(due.isEmpty())return false;
   var row=due.getFirst();
   String taskId=String.valueOf(row.get("TASK_ID"));
   int attempts=row.get("ATTEMPTS") instanceof Number n?n.intValue():0;
   try{
-   return reconcile(config,taskId,Objects.toString(row.get("ASSIGNEE"),""));
+   return reconcile(config,taskId,Objects.toString(row.get("ASSIGNEE"),""),Boolean.TRUE.equals(row.get("ADOPTED")));
   }catch(JiraTransport.RateLimited waiting){
    defer(taskId,waiting.seconds,"Jira istek sınırı; otomatik yeniden denenecek.");return true;
   }catch(JiraTransport.Rejected rejected){
@@ -70,7 +79,7 @@ public class JiraAssignmentService {
   }
  }
 
- private boolean reconcile(JiraConfigStore.Config config,String taskId,String lastAssignee){
+ private boolean reconcile(JiraConfigStore.Config config,String taskId,String lastAssignee,boolean adopted){
   var tasks=db.queryForList("""
     SELECT t.title,t.task_category,b.priority,s.status sprint_status,l.jira_issue_key,l.state link_state
     FROM sprint_task t JOIN sprint s ON s.id=t.sprint_id
@@ -122,9 +131,14 @@ public class JiraAssignmentService {
   }
 
   var known=new HashSet<>(db.queryForList("SELECT member_id FROM jira_subtask_link WHERE task_id=?",String.class,taskId));
-  for(var person:usable){
-   String memberId=Objects.toString(person.get("MEMBER_ID"),"");
-   if(known.contains(memberId))continue;
+  var missing=new ArrayList<Map<String,Object>>();
+  for(var person:usable)if(!known.contains(Objects.toString(person.get("MEMBER_ID"),"")))missing.add(person);
+
+  // Somebody may already have a subtask opened by hand, and a second one would be noise nobody
+  // asked for. Jira is asked once per task what hangs under the PBI before anything is created.
+  if(!missing.isEmpty()&&!adopted){adopt(config,taskId,pbiKey,missing,note);return true;}
+
+  for(var person:missing){
    createSubtask(config,defaults,subtaskType,taskId,pbiKey,task,person,note);
    return true;
   }
@@ -140,6 +154,35 @@ public class JiraAssignmentService {
 
   done(taskId,note);
   return false;
+ }
+
+ /**
+  * Claims subtasks that already exist under the PBI. The match is the assignee alone, not the
+  * type: a subtask opened by hand may be a Sub-Code Review while the category says development,
+  * and opening a second one for the same person helps nobody. Types are left as they are.
+  */
+ private void adopt(JiraConfigStore.Config config,String taskId,String pbiKey,List<Map<String,Object>> missing,String note){
+  var byUsername=new HashMap<String,Map<String,Object>>();
+  for(var person:missing)byUsername.put(Objects.toString(person.get("JIRA_USERNAME"),"").toLowerCase(Locale.ROOT),person);
+  int claimed=0;
+  try{
+   var found=transport.get(config.baseUrl(),configs.token(),"/rest/api/2/search",
+     Map.of("jql","parent="+pbiKey,"fields","assignee","maxResults","100"));
+   var taken=new HashSet<String>();
+   for(var issue:found.path("issues")){
+    String username=issue.path("fields").path("assignee").path("name").asText("").toLowerCase(Locale.ROOT);
+    var person=byUsername.get(username);
+    if(username.isBlank()||person==null||!taken.add(username))continue;
+    db.update("INSERT INTO jira_subtask_link(id,task_id,member_id,jira_issue_id,jira_issue_key,created_at) VALUES(?,?,?,?,?,?)",
+      "jirasub-"+UUID.randomUUID(),taskId,person.get("MEMBER_ID"),issue.path("id").asLong(),issue.path("key").asText(),now());
+    audit(taskId,"jira-subtask-adopted",Map.of("pbiKey",pbiKey,"subtaskKey",issue.path("key").asText(),"assignee",username));
+    claimed++;
+   }
+  }catch(JiraTransport.Rejected unsearchable){
+   // A board without search permission must not stop the rest; worst case a duplicate appears.
+  }
+  db.update("UPDATE jira_task_sync SET adopted=TRUE,attempts=0,last_error=?,next_attempt_at=NULL,updated_at=? WHERE task_id=?",
+    claimed==0?note:join(note,claimed+" mevcut alt görev devralındı."),now(),taskId);
  }
 
  private void createSubtask(JiraConfigStore.Config config,JiraFieldDefaults defaults,String subtaskType,String taskId,String pbiKey,Map<String,Object> task,Map<String,Object> person,String note){

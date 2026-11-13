@@ -30,8 +30,10 @@ class JiraAssignmentTest {
   configs=new JiraConfigStore(db,new JiraSecretVault("",folder.resolve("key").toString()));
   transport=mock(JiraTransport.class);
   service=new JiraAssignmentService(db,configs,transport,mapper,clock);
-  settings=new JiraSettingsService(configs,transport,db,mapper,clock);
+  settings=new JiraSettingsService(configs,transport,db,mapper,clock,service);
   when(transport.post(anyString(),anyString(),anyString(),any())).thenReturn(mapper.readTree("{\"key\":\"VBCRF-2001\",\"id\":9101}"));
+  // Nothing hangs under the PBI unless a test says so, so the adoption pass finds an empty board.
+  when(transport.get(anyString(),anyString(),anyString(),any())).thenReturn(mapper.readTree("{\"issues\":[]}"));
  }
 
  void enableIntegration(String subtaskTypeId){
@@ -104,6 +106,41 @@ class JiraAssignmentTest {
   }
   assertEquals(List.of("can.demir","ali.yilmaz"),owners);
   assertEquals(2,db.queryForObject("SELECT COUNT(*) FROM jira_subtask_link WHERE task_id='task-1'",Integer.class));
+ }
+
+ /**
+  * A subtask opened by hand already covers the person, and a second one would be noise. Jira is
+  * asked what hangs under the PBI before anything is created.
+  */
+ @Test void aSubtaskThatAlreadyExistsForThePersonIsAdoptedInsteadOfDuplicated()throws Exception{
+  when(transport.get(anyString(),anyString(),eq("/rest/api/2/search"),any()))
+    .thenReturn(mapper.readTree("{\"issues\":[{\"id\":7001,\"key\":\"VBCRF-1500\",\"fields\":{\"assignee\":{\"name\":\"ali.yilmaz\"}}}]}"));
+  enableIntegration("5");
+  taskWithPbi("active");
+  member("m-ali","Ali","ali.yilmaz");
+  assign("m-ali",8);
+
+  service.request("task-1");
+  drain();
+
+  verify(transport,never()).post(anyString(),anyString(),eq("/rest/api/2/issue"),any());
+  assertEquals("VBCRF-1500",db.queryForObject("SELECT jira_issue_key FROM jira_subtask_link WHERE task_id='task-1'",String.class));
+ }
+
+ /** Only the people on the task are claimed; a stranger's subtask stays out of SprintBoard. */
+ @Test void anExistingSubtaskForSomebodyElseDoesNotStopTheRealOneFromBeingOpened()throws Exception{
+  when(transport.get(anyString(),anyString(),eq("/rest/api/2/search"),any()))
+    .thenReturn(mapper.readTree("{\"issues\":[{\"id\":7002,\"key\":\"VBCRF-1600\",\"fields\":{\"assignee\":{\"name\":\"baska.kisi\"}}}]}"));
+  enableIntegration("5");
+  taskWithPbi("active");
+  member("m-ali","Ali","ali.yilmaz");
+  assign("m-ali",8);
+
+  service.request("task-1");
+  drain();
+
+  verify(transport).post(anyString(),anyString(),eq("/rest/api/2/issue"),any());
+  assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM jira_subtask_link WHERE task_id='task-1'",Integer.class));
  }
 
  /** A second pass must cost nothing, because the worker reaches every task again and again. */

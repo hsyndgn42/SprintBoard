@@ -9,8 +9,8 @@ import org.springframework.stereotype.Service;
 /** Settings screen behind /api/admin/jira: stores configuration and proves the connection works. */
 @Service
 public class JiraSettingsService {
- private final JiraConfigStore configs; private final JiraTransport transport; private final JdbcTemplate db; private final ObjectMapper mapper; private final Clock clock;
- public JiraSettingsService(JiraConfigStore configs,JiraTransport transport,JdbcTemplate db,ObjectMapper mapper,Clock clock){this.configs=configs;this.transport=transport;this.db=db;this.mapper=mapper;this.clock=clock;}
+ private final JiraConfigStore configs; private final JiraTransport transport; private final JdbcTemplate db; private final ObjectMapper mapper; private final Clock clock; private final JiraAssignmentService assignments;
+ public JiraSettingsService(JiraConfigStore configs,JiraTransport transport,JdbcTemplate db,ObjectMapper mapper,Clock clock,JiraAssignmentService assignments){this.configs=configs;this.transport=transport;this.db=db;this.mapper=mapper;this.clock=clock;this.assignments=assignments;}
 
  public Map<String,Object> status(){
   var c=configs.load();
@@ -27,7 +27,10 @@ public class JiraSettingsService {
   var next=new JiraConfigStore.Config(text(input,"baseUrl"),text(input,"projectKey"),text(input,"boardId"),text(input,"defectJql"),fields,flag(input,"enabled"),number(input,"version"),false);
   String pat=text(input,"pat");
   int version=configs.save(next,pat);
-  audit("settings-saved",Map.of("enabled",next.enabled(),"projectKey",next.projectKey(),"tokenReplaced",!pat.isEmpty()));
+  // A mandatory field nobody knew about fails every subtask until it is configured here, so
+  // correcting the settings has to give those tasks another chance without hunting them down.
+  int revived=assignments.retryFailed();
+  audit("settings-saved",Map.of("enabled",next.enabled(),"projectKey",next.projectKey(),"tokenReplaced",!pat.isEmpty(),"retried",revived));
   var status=status();status.put("version",version);return status;
  }
 

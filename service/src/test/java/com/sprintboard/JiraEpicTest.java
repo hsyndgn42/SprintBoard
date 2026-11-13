@@ -29,7 +29,7 @@ class JiraEpicTest {
   configs=new JiraConfigStore(db,new JiraSecretVault("",folder.resolve("key").toString()));
   transport=mock(JiraTransport.class);
   epics=new JiraEpicService(db,configs,transport,mapper,clock);
-  settings=new JiraSettingsService(configs,transport,db,mapper,clock);
+  settings=new JiraSettingsService(configs,transport,db,mapper,clock,new JiraAssignmentService(db,configs,transport,mapper,clock));
  }
 
  void enableIntegration(){

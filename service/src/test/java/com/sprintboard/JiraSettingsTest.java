@@ -26,7 +26,7 @@ class JiraSettingsTest {
   db=new DatabaseConfiguration().jdbcTemplate(ds);
   configs=new JiraConfigStore(db,new JiraSecretVault("",folder.resolve("key").toString()));
   transport=mock(JiraTransport.class);
-  settings=new JiraSettingsService(configs,transport,db,mapper,clock);
+  settings=new JiraSettingsService(configs,transport,db,mapper,clock,new JiraAssignmentService(db,configs,transport,mapper,clock));
  }
 
  Map<String,Object> form(String pat,boolean enabled,int version){
