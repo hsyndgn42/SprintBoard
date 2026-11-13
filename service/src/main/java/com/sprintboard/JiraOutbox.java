@@ -1,7 +1,8 @@
 package com.sprintboard;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
-import java.util.UUID;
+import java.util.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
@@ -14,8 +15,25 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class JiraOutbox {
- private final JdbcTemplate db; private final JiraConfigStore configs; private final Clock clock;
- public JiraOutbox(JdbcTemplate db,JiraConfigStore configs,Clock clock){this.db=db;this.configs=configs;this.clock=clock;}
+ private final JdbcTemplate db; private final JiraConfigStore configs; private final Clock clock; private final ObjectMapper mapper;
+ public JiraOutbox(JdbcTemplate db,JiraConfigStore configs,Clock clock,ObjectMapper mapper){this.db=db;this.configs=configs;this.clock=clock;this.mapper=mapper;}
+
+ /**
+  * A defect answered out of the sprint's Defect Support reserve is support work: the team tracks it
+  * on the TDEF record it came from, so a PBI would duplicate the same defect in two backlogs.
+  */
+ static boolean supportScoped(JdbcTemplate db,String backlogId){
+  if(backlogId==null||backlogId.isBlank())return false;
+  return db.queryForObject("""
+    SELECT COUNT(*) FROM defect_reserve_link l JOIN sprint_task t ON t.id=l.task_id
+    WHERE t.backlog_id=? AND t.task_category='DEFECT'""",Integer.class,backlogId)>0;
+ }
+
+ /** The TDEF records a title points at, so a support-scoped defect can be linked instead of a PBI. */
+ public void enrichDefectKeys(List<Map<String,Object>> rows,String titleKey){
+  String project=new JiraFieldDefaults(mapper,configs.load().fieldDefaults()).text("defectProjectKey","TDEF");
+  for(var row:rows)row.put("defectKeys",JiraPbiService.defectKeys(Objects.toString(row.get(titleKey),""),project));
+ }
 
  public void enqueueBacklog(String backlogId){
   if(backlogId==null||backlogId.isBlank())return;
@@ -36,6 +54,7 @@ public class JiraOutbox {
 
  /** Returns false when a row already exists, which is how a re-add to another sprint stays silent. */
  boolean claim(String backlogId){
+  if(supportScoped(db,backlogId))return false;
   String now=clock.instant().toString();
   try{
    return db.update("INSERT INTO jira_issue_link(id,local_kind,local_id,state,created_at,updated_at,next_attempt_at) VALUES(?,'backlog',?,'PENDING',?,?,?)",
@@ -43,8 +62,23 @@ public class JiraOutbox {
   }catch(org.springframework.dao.DuplicateKeyException alreadyQueued){return false;}
  }
 
+ /**
+  * The reserve link can be made or undone after the work entered the sprint, so the queue follows
+  * it. A PBI Jira already created stays: other people may have commented on it and it cannot be
+  * unsent, so only an attempt that has not reached Jira yet is withdrawn.
+  */
+ public void reserveScopeChanged(String taskId){
+  var rows=db.queryForList("SELECT backlog_id FROM sprint_task WHERE id=?",String.class,taskId);
+  if(rows.isEmpty())return;
+  String backlogId=rows.getFirst();
+  if(backlogId==null||backlogId.isBlank())return;
+  if(supportScoped(db,backlogId)){db.update("DELETE FROM jira_issue_link WHERE local_kind='backlog' AND local_id=? AND state<>'SENT'",backlogId);return;}
+  enqueueBacklog(backlogId);
+ }
+
  /** Lets an operator push a blocked or failed item again once the cause is fixed. */
  public void retry(String backlogId){
+  if(supportScoped(db,backlogId))throw new IllegalArgumentException("Bu defect Defect Support kapsamında çözülüyor; PBI açılmaz. TDEF kaydı üzerinden takip edin.");
   var rows=db.queryForList("SELECT id,state FROM jira_issue_link WHERE local_kind='backlog' AND local_id=?",backlogId);
   if(rows.isEmpty()){
    if(!configs.load().enabled())throw new IllegalArgumentException("Jira entegrasyonu kapalı. Ayarlardan etkinleştirin.");

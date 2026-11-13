@@ -38,6 +38,12 @@ public class JiraPbiService {
   if(!config.enabled()){block(linkId,backlogId,"Jira entegrasyonu kapalı.");return;}
   var item=item(backlogId);
   if(item==null){db.update("DELETE FROM jira_issue_link WHERE id=?",linkId);return;}
+  // The reserve can be linked after the row was queued, so the scope is re-checked at send time.
+  if(JiraOutbox.supportScoped(db,backlogId)){
+   db.update("DELETE FROM jira_issue_link WHERE id=?",linkId);
+   audit(backlogId,"pbi-skipped-support",Map.of("reason","Defect Support kapsamında çözülüyor; TDEF kaydı kullanılır."));
+   return;
+  }
   String epic=text(item,"jira_epic_key");
   if(epic.isBlank()){block(linkId,backlogId,"Bağlı roadmap hedefinin Jira epic'i yok. Önce hedefe epic açın veya var olanı bağlayın.");return;}
 

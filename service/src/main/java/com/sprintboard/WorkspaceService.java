@@ -397,11 +397,12 @@ public class WorkspaceService {
   public List<Map<String, Object>> backlog() {
     var result = jdbc.query("""
       SELECT b.*,t.id task_id,t.sprint_id,t.status task_status,s.status sprint_status,s.name sprint_name,r.title roadmap_title,m.name owner_name,m.active owner_active,
-             j.jira_issue_key,j.state jira_state,j.last_error jira_error
+             j.jira_issue_key,j.state jira_state,j.last_error jira_error,dl.reserve_task_id
       FROM backlog_item b LEFT JOIN sprint_task t ON t.backlog_id=b.id
       LEFT JOIN sprint s ON s.id=t.sprint_id
       LEFT JOIN member m ON m.id=b.owner_id
       LEFT JOIN jira_issue_link j ON j.local_kind='backlog' AND j.local_id=b.id
+      LEFT JOIN defect_reserve_link dl ON dl.task_id=t.id
       LEFT JOIN roadmap_item r ON r.id=b.roadmap_id ORDER BY b.created_at DESC,b.id DESC
       """, (rs, row) -> map("id", rs.getString("id"), "roadmapId", rs.getString("roadmap_id"),
         "title", rs.getString("title"), "criteria", rs.getString("criteria"), "workKind", rs.getString("work_kind"),
@@ -411,8 +412,10 @@ public class WorkspaceService {
         "repeatOfId", rs.getString("repeat_of_id"), "taskId", rs.getString("task_id"), "sprintId", rs.getString("sprint_id"),
         "sprintStatus",rs.getString("sprint_status"),"sprintName",rs.getString("sprint_name"),"taskStatus", rs.getString("task_status"), "roadmapTitle", rs.getString("roadmap_title"),
         "jiraKey",rs.getString("jira_issue_key"),"jiraState",rs.getString("jira_state"),"jiraError",rs.getString("jira_error"),
+        "supportScoped","DEFECT".equals(rs.getString("task_category"))&&rs.getString("reserve_task_id")!=null,
         "priority",rs.getString("priority"),"ownerId",rs.getString("owner_id"),"ownerName",rs.getString("owner_name"),"ownerActive",rs.getBoolean("owner_active")));
     defects.enrich(result,"id");
+    jiraOutbox.enrichDefectKeys(result,"title");
     planning.enrich(result);
     return result;
   }
@@ -792,6 +795,7 @@ public class WorkspaceService {
     String sprintId=ids.getFirst();jdbc.queryForList("SELECT id FROM sprint WHERE id=? FOR UPDATE",sprintId);
     if(closures.read(sprintId)!=null||!List.of("active","planned").contains(sprint(sprintId).get("status")))throw new IllegalArgumentException("Yalnız açık sprintte rezerv bağlantısı değiştirilebilir.");
     DefectReserve.set(jdbc,taskId,text(input,"reserveTaskId"));
+    jiraOutbox.reserveScopeChanged(taskId);
     audit("task",taskId,"reserve-linked",map("reserveTaskId",text(input,"reserveTaskId")));
     return map("taskId",taskId,"reserveTaskId",text(input,"reserveTaskId"));
   }
@@ -1227,10 +1231,11 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
         row.get("CRITERIA"), row.get("TYPE"), row.get("WORK_KIND"), "todo", row.get("ESTIMATED_HOURS"),
         row.get("ESTIMATED_HOURS"), row.get("STORY_POINTS"), row.get("EXTERNAL_ID"), row.get("SIZE_CODE"), row.get("TASK_CATEGORY"), row.get("TASK_SUBTYPE"));
     jdbc.update("UPDATE backlog_item SET state='IN_SPRINT' WHERE id=?", backlogId);
+    // The reserve link decides whether a PBI is opened at all, so it is written before the queue claim.
+    if(!text(input,"reserveTaskId").isBlank())DefectReserve.set(jdbc,newId,text(input,"reserveTaskId"));
     jiraOutbox.enqueueBacklog(backlogId);
     if (row.get("STORY_POINTS") != null) jdbc.update("UPDATE sprint SET story_points_available=true WHERE id=?", sprintId);
     if(input.containsKey("assignments"))replaceAssignments(newId,input);
-    if(!text(input,"reserveTaskId").isBlank())DefectReserve.set(jdbc,newId,text(input,"reserveTaskId"));
     if("active".equals(sprint.get("status"))){
       var current=(List<Map<String,Object>>)sprint(sprintId).get("items");var added=current.stream().filter(t->newId.equals(t.get("id"))).findFirst().orElseThrow();
       added.put("emergency",emergency);added.put("addedDuringSprint",true);added.put("scopeOrder",Integer.MAX_VALUE);DefectReserve.enrich(current);
