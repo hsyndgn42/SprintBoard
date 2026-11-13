@@ -221,6 +221,48 @@ class JiraAssignmentTest {
   assertTrue(note().contains("DEV"),note());
  }
 
+ /** The subtask screen demands priority, description and an estimate, so all three are sent. */
+ @Test void theSubtaskCarriesThePlannedHoursAsAJiraEstimate(){
+  enableIntegration("5");
+  taskWithPbi("active");
+  member("m-ali","Ali","ali.yilmaz");
+  assign("m-ali",6.5);
+
+  service.request("task-1");
+  drain();
+
+  var body=ArgumentCaptor.forClass(JsonNode.class);
+  verify(transport).post(anyString(),anyString(),eq("/rest/api/2/issue"),body.capture());
+  var fields=body.getValue().path("fields");
+  assertEquals("6h 30m",fields.path("timetracking").path("originalEstimate").asText());
+  assertEquals("6h 30m",fields.path("timetracking").path("remainingEstimate").asText());
+  assertEquals("10000",fields.path("priority").path("id").asText());
+  assertFalse(fields.path("description").asText().isBlank());
+ }
+
+ /** A project can make its own field mandatory, and that must be fixable without a release. */
+ @Test void anExtraMandatoryFieldIsCopiedIntoTheSubtask(){
+  enableIntegration("5");
+  db.update("UPDATE jira_config SET field_defaults='{\"subtaskTypeByCategory\":{\"DEV\":\"5\"},\"subtaskExtraFields\":{\"customfield_40001\":{\"id\":\"50002\"}}}' WHERE id=1");
+  taskWithPbi("active");
+  member("m-ali","Ali","ali.yilmaz");
+  assign("m-ali",8);
+
+  service.request("task-1");
+  drain();
+
+  var body=ArgumentCaptor.forClass(JsonNode.class);
+  verify(transport).post(anyString(),anyString(),eq("/rest/api/2/issue"),body.capture());
+  assertEquals("50002",body.getValue().path("fields").path("customfield_40001").path("id").asText());
+ }
+
+ @Test void anHourlyEstimateIsWrittenTheWayJiraReadsIt(){
+  assertEquals("8h",JiraAssignmentService.estimate(8));
+  assertEquals("30m",JiraAssignmentService.estimate(0.5));
+  assertEquals("1h 30m",JiraAssignmentService.estimate(1.5));
+  assertEquals("",JiraAssignmentService.estimate(0));
+ }
+
  /** Each discipline has its own subtask type, so the category of the work picks it. */
  @Test void theSubtaskTypeFollowsTheCategoryOfTheWork(){
   enableIntegration("5");

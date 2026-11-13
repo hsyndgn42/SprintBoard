@@ -58,6 +58,7 @@ public class JiraSettingsService {
     for(var type:project.path("issueTypes"))
      if(type.path("subtask").asBoolean())subtasks.add(Map.of("id",type.path("id").asText(),"name",type.path("name").asText()));
     result.put("subtaskTypes",subtasks);
+    if(!subtasks.isEmpty())result.put("subtaskRequiredFields",requiredSubtaskFields(c,token,subtasks));
    }catch(IllegalStateException|IllegalArgumentException e){
     result.put("projectReachable",false);
     result.put("projectError",e.getMessage());
@@ -68,6 +69,39 @@ public class JiraSettingsService {
  }
 
  /** Never record the token itself; only what changed and whether it succeeded. */
+ /**
+  * Fields the subtask screen demands beyond the ones SprintBoard always sends. A project can make
+  * its own field mandatory, and the only sign of it is a rejected create, so the ids and the
+  * allowed option ids are surfaced here to be copied into subtaskExtraFields.
+  */
+ private static final Set<String> SENT_BY_SPRINTBOARD=Set.of("project","parent","issuetype","summary","assignee","description","priority","timetracking","reporter");
+ private List<Map<String,Object>> requiredSubtaskFields(JiraConfigStore.Config c,String token,List<Map<String,Object>> subtaskTypes){
+  var out=new ArrayList<Map<String,Object>>();
+  try{
+   var meta=transport.get(c.baseUrl(),token,"/rest/api/2/issue/createmeta",
+     Map.of("projectKeys",c.projectKey(),"expand","projects.issuetypes.fields"));
+   var wanted=new HashSet<String>();
+   for(var type:subtaskTypes)wanted.add(String.valueOf(type.get("id")));
+   for(var project:meta.path("projects"))
+    for(var type:project.path("issuetypes")){
+     if(!wanted.contains(type.path("id").asText()))continue;
+     var missing=new ArrayList<Map<String,Object>>();
+     var fields=type.path("fields");
+     fields.fieldNames().forEachRemaining(id->{
+      var field=fields.path(id);
+      if(!field.path("required").asBoolean()||SENT_BY_SPRINTBOARD.contains(id)||field.has("defaultValue"))return;
+      var options=new ArrayList<String>();
+      for(var allowed:field.path("allowedValues"))
+       options.add(allowed.path("value").asText(allowed.path("name").asText())+" = "+allowed.path("id").asText());
+      missing.add(Map.of("id",id,"name",field.path("name").asText(id),"options",options));
+     });
+     if(!missing.isEmpty())out.add(Map.of("type",type.path("name").asText(),"fields",missing));
+    }
+  }catch(IllegalStateException|IllegalArgumentException unavailable){
+   // createmeta is optional on newer Jira versions; a rejected create still reports the field.
+  }
+  return out;
+ }
  private void audit(String action,Map<String,Object> detail){
   try{
    var details=new LinkedHashMap<String,Object>(detail);details.put("actor",TaskActivity.actor());

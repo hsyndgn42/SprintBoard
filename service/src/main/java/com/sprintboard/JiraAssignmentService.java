@@ -72,8 +72,9 @@ public class JiraAssignmentService {
 
  private boolean reconcile(JiraConfigStore.Config config,String taskId,String lastAssignee){
   var tasks=db.queryForList("""
-    SELECT t.title,t.task_category,s.status sprint_status,l.jira_issue_key,l.state link_state
+    SELECT t.title,t.task_category,b.priority,s.status sprint_status,l.jira_issue_key,l.state link_state
     FROM sprint_task t JOIN sprint s ON s.id=t.sprint_id
+    JOIN backlog_item b ON b.id=t.backlog_id
     LEFT JOIN jira_issue_link l ON l.local_kind='backlog' AND l.local_id=t.backlog_id
     WHERE t.id=?""",taskId);
   // The task was removed from the sprint between the request and this pass.
@@ -124,7 +125,7 @@ public class JiraAssignmentService {
   for(var person:usable){
    String memberId=Objects.toString(person.get("MEMBER_ID"),"");
    if(known.contains(memberId))continue;
-   createSubtask(config,subtaskType,taskId,pbiKey,Objects.toString(task.get("TITLE"),""),person,note);
+   createSubtask(config,defaults,subtaskType,taskId,pbiKey,task,person,note);
    return true;
   }
 
@@ -141,16 +142,30 @@ public class JiraAssignmentService {
   return false;
  }
 
- private void createSubtask(JiraConfigStore.Config config,String subtaskType,String taskId,String pbiKey,String title,Map<String,Object> person,String note){
+ private void createSubtask(JiraConfigStore.Config config,JiraFieldDefaults defaults,String subtaskType,String taskId,String pbiKey,Map<String,Object> task,Map<String,Object> person,String note){
   String name=Objects.toString(person.get("NAME"),""),username=Objects.toString(person.get("JIRA_USERNAME"),"");
   double hours=person.get("ESTIMATED_HOURS") instanceof Number n?n.doubleValue():0;
   var fields=mapper.createObjectNode();
   fields.set("project",mapper.createObjectNode().put("key",config.projectKey()));
   fields.set("parent",mapper.createObjectNode().put("key",pbiKey));
   fields.set("issuetype",mapper.createObjectNode().put("id",subtaskType));
-  fields.put("summary",summary(name,title));
+  fields.put("summary",summary(name,Objects.toString(task.get("TITLE"),"")));
   fields.set("assignee",mapper.createObjectNode().put("name",username));
+  // Jira marks description and priority as required on the subtask screen.
   fields.put("description","SprintBoard planı: "+trim(hours)+" saat. Ana kayıt: "+pbiKey);
+  fields.set("priority",mapper.createObjectNode().put("id",defaults.option("priorityByRoadmapPriority",Objects.toString(task.get("PRIORITY"),""),"3")));
+  // The planned hours belong in the estimate Jira reports on, not only in the text.
+  String estimate=estimate(hours);
+  if(!estimate.isBlank()){
+   var time=mapper.createObjectNode();
+   time.put("originalEstimate",estimate);
+   time.put("remainingEstimate",estimate);
+   fields.set("timetracking",time);
+  }
+  // Projects make their own fields mandatory through behaviours createmeta never reports,
+  // so anything else the subtask screen demands is added from the settings without a release.
+  var extra=defaults.block("subtaskExtraFields");
+  if(extra!=null)extra.fields().forEachRemaining(entry->fields.set(entry.getKey(),entry.getValue()));
   var body=mapper.createObjectNode();body.set("fields",fields);
   var created=transport.post(config.baseUrl(),configs.token(),"/rest/api/2/issue",body);
   String key=created.path("key").asText();
@@ -182,6 +197,13 @@ public class JiraAssignmentService {
  static String summary(String name,String title){
   String text=(name.isBlank()?"":name+" — ")+title;
   return text.length()>SUMMARY_LIMIT?text.substring(0,SUMMARY_LIMIT):text;
+ }
+ /** Jira reads an estimate as "3w 4d 12h"; a half hour of planning must not round away to nothing. */
+ static String estimate(double hours){
+  long minutes=Math.round(hours*60);
+  if(minutes<=0)return "";
+  long whole=minutes/60,rest=minutes%60;
+  return (whole>0?whole+"h":"")+(rest>0?(whole>0?" ":"")+rest+"m":"");
  }
  private static String trim(double hours){return hours==Math.rint(hours)?String.valueOf((long)hours):String.valueOf(hours);}
  private static String join(String first,String second){return first.isBlank()?second:first+" "+second;}
