@@ -81,7 +81,7 @@ public class JiraAssignmentService {
 
  private boolean reconcile(JiraConfigStore.Config config,String taskId,String lastAssignee,boolean adopted){
   var tasks=db.queryForList("""
-    SELECT t.title,t.task_category,b.priority,s.status sprint_status,l.jira_issue_key,l.state link_state
+    SELECT t.title,t.task_category,t.status,b.priority,s.status sprint_status,l.jira_issue_key,l.state link_state
     FROM sprint_task t JOIN sprint s ON s.id=t.sprint_id
     JOIN backlog_item b ON b.id=t.backlog_id
     LEFT JOIN jira_issue_link l ON l.local_kind='backlog' AND l.local_id=t.backlog_id
@@ -95,6 +95,11 @@ public class JiraAssignmentService {
   if(!"SENT".equals(linkState)||pbiKey.isBlank()){defer(taskId,60,"PBI henüz açılmadı; açılınca atamalar Jira'ya yazılacak.");return false;}
   // A finished sprint is a record, not a plan; its owners are whatever Jira ended up with.
   if(!List.of("active","planned").contains(Objects.toString(task.get("SPRINT_STATUS"),""))){done(taskId,"");return false;}
+  // Work finished on the board is finished in Jira too, and nothing else about it matters any more.
+  if("done".equals(Objects.toString(task.get("STATUS"),"")))return close(config,taskId,pbiKey);
+  // Reopened on the board: a later finish has to be able to close Jira again.
+  db.update("UPDATE jira_task_sync SET closed=FALSE WHERE task_id=? AND closed=TRUE",taskId);
+  db.update("UPDATE jira_subtask_link SET closed=FALSE WHERE task_id=? AND closed=TRUE",taskId);
 
   var assigned=db.queryForList("""
     SELECT a.member_id,a.estimated_hours,m.name,m.jira_username FROM assignment a JOIN member m ON m.id=a.member_id
@@ -185,14 +190,60 @@ public class JiraAssignmentService {
     claimed==0?note:join(note,claimed+" mevcut alt görev devralındı."),now(),taskId);
  }
 
+ /**
+  * Jira will not let a parent close while a child is open, so the subtasks go first and the PBI
+  * last. One issue per pass keeps the request budget intact. Which transition means "finished" is
+  * read from the workflow rather than configured: Jira already marks the status category.
+  */
+ private boolean close(JiraConfigStore.Config config,String taskId,String pbiKey){
+  for(var link:db.queryForList("SELECT id,jira_issue_key FROM jira_subtask_link WHERE task_id=? AND closed=FALSE",taskId)){
+   String key=Objects.toString(link.get("JIRA_ISSUE_KEY"),"");
+   String outcome=transition(config,key);
+   db.update("UPDATE jira_subtask_link SET closed=TRUE WHERE id=?",link.get("ID"));
+   db.update("UPDATE jira_task_sync SET attempts=0,next_attempt_at=NULL,last_error=?,updated_at=? WHERE task_id=?",
+     outcome==null?"":"Alt görev "+key+" kapatılamadı: "+outcome,now(),taskId);
+   audit(taskId,"jira-subtask-closed",Map.of("subtaskKey",key,"result",outcome==null?"ok":outcome));
+   return true;
+  }
+  if(Boolean.FALSE.equals(db.queryForObject("SELECT closed FROM jira_task_sync WHERE task_id=?",Boolean.class,taskId))){
+   String outcome=transition(config,pbiKey);
+   db.update("UPDATE jira_task_sync SET closed=TRUE WHERE task_id=?",taskId);
+   audit(taskId,"jira-pbi-closed",Map.of("pbiKey",pbiKey,"result",outcome==null?"ok":outcome));
+   done(taskId,outcome==null?"":"PBI "+pbiKey+" kapatılamadı: "+outcome+" Jira'dan elle kapatın.");
+   return true;
+  }
+  done(taskId,"");
+  return false;
+ }
+
+ /**
+  * Returns null when the issue ends up finished, otherwise why it did not. A workflow that offers
+  * no way out of the current status is a human decision, not a failure to retry forever.
+  */
+ private String transition(JiraConfigStore.Config config,String key){
+  if(key.isBlank())return "anahtar yok";
+  var issue=transport.get(config.baseUrl(),configs.token(),"/rest/api/2/issue/"+key+"/transitions",Map.of());
+  String id="",name="";
+  for(var move:issue.path("transitions"))
+   if("done".equals(move.path("to").path("statusCategory").path("key").asText())){
+    id=move.path("id").asText();name=move.path("name").asText();break;
+   }
+  if(id.isBlank())return "uygun geçiş yok (iş akışı izin vermiyor ya da zaten kapalı)";
+  var body=mapper.createObjectNode();
+  body.set("transition",mapper.createObjectNode().put("id",id));
+  try{transport.post(config.baseUrl(),configs.token(),"/rest/api/2/issue/"+key+"/transitions",body);}
+  catch(JiraTransport.Rejected refused){return name+" reddedildi: "+message(refused);}
+  return null;
+ }
+
  private void createSubtask(JiraConfigStore.Config config,JiraFieldDefaults defaults,String subtaskType,String taskId,String pbiKey,Map<String,Object> task,Map<String,Object> person,String note){
-  String name=Objects.toString(person.get("NAME"),""),username=Objects.toString(person.get("JIRA_USERNAME"),"");
+  String username=Objects.toString(person.get("JIRA_USERNAME"),"");
   double hours=person.get("ESTIMATED_HOURS") instanceof Number n?n.doubleValue():0;
   var fields=mapper.createObjectNode();
   fields.set("project",mapper.createObjectNode().put("key",config.projectKey()));
   fields.set("parent",mapper.createObjectNode().put("key",pbiKey));
   fields.set("issuetype",mapper.createObjectNode().put("id",subtaskType));
-  fields.put("summary",summary(name,Objects.toString(task.get("TITLE"),"")));
+  fields.put("summary",summary(Objects.toString(task.get("TITLE"),"")));
   fields.set("assignee",mapper.createObjectNode().put("name",username));
   // Jira marks description and priority as required on the subtask screen.
   fields.put("description","SprintBoard planı: "+trim(hours)+" saat. Ana kayıt: "+pbiKey);
@@ -237,9 +288,8 @@ public class JiraAssignmentService {
   audit(taskId,"jira-subtask-released",Map.of("subtaskKey",key,"memberId",Objects.toString(link.get("MEMBER_ID"),"")));
  }
 
- static String summary(String name,String title){
-  String text=(name.isBlank()?"":name+" — ")+title;
-  return text.length()>SUMMARY_LIMIT?text.substring(0,SUMMARY_LIMIT):text;
+ static String summary(String title){
+  return title.length()>SUMMARY_LIMIT?title.substring(0,SUMMARY_LIMIT):title;
  }
  /** Jira reads an estimate as "3w 4d 12h"; a half hour of planning must not round away to nothing. */
  static String estimate(double hours){

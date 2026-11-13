@@ -1355,6 +1355,7 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
         "done".equals(next) ? 0 : row.get("REMAINING_HOURS"), note, id);
     jdbc.update("UPDATE backlog_item SET state=? WHERE id=?", "done".equals(next) ? "Done" : "IN_SPRINT", row.get("BACKLOG_ID"));
     audit("task", id, "status-changed", map("from", row.get("STATUS"), "to", next, "note", note));
+    jiraTasks.request(id);
     return map("id", id, "status", next);
   }
   @Transactional(readOnly=true,isolation=org.springframework.transaction.annotation.Isolation.SERIALIZABLE)

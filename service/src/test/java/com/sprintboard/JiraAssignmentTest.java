@@ -143,6 +143,55 @@ class JiraAssignmentTest {
   assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM jira_subtask_link WHERE task_id='task-1'",Integer.class));
  }
 
+ /**
+  * Jira refuses to close a parent while a child is open, so the subtasks go first and the PBI
+  * last. The board is the record of what is finished; Jira follows it.
+  */
+ @Test void finishingTheTaskOnTheBoardClosesTheSubtasksAndThenThePbi()throws Exception{
+  when(transport.get(anyString(),anyString(),contains("/transitions"),any()))
+    .thenReturn(mapper.readTree("{\"transitions\":[{\"id\":\"31\",\"name\":\"Done\",\"to\":{\"statusCategory\":{\"key\":\"done\"}}}]}"));
+  enableIntegration("5");
+  taskWithPbi("active");
+  member("m-ali","Ali","ali.yilmaz");
+  assign("m-ali",8);
+  service.request("task-1");
+  drain();
+  clearInvocations(transport);
+
+  db.update("UPDATE sprint_task SET status='done' WHERE id='task-1'");
+  service.request("task-1");
+  drain();
+
+  var paths=ArgumentCaptor.forClass(String.class);
+  var body=ArgumentCaptor.forClass(JsonNode.class);
+  verify(transport,times(2)).post(anyString(),anyString(),paths.capture(),body.capture());
+  assertEquals(List.of("/rest/api/2/issue/VBCRF-2001/transitions","/rest/api/2/issue/VBCRF-1001/transitions"),paths.getAllValues(),
+    "the subtask has to be closed before its parent");
+  assertEquals("31",body.getValue().path("transition").path("id").asText());
+  assertEquals("DONE",db.queryForObject("SELECT state FROM jira_task_sync WHERE task_id='task-1'",String.class));
+ }
+
+ /** A workflow with no way out of the current status is a human decision, not an endless retry. */
+ @Test void aWorkflowWithoutAFinishingTransitionIsReportedRatherThanRetried()throws Exception{
+  when(transport.get(anyString(),anyString(),contains("/transitions"),any()))
+    .thenReturn(mapper.readTree("{\"transitions\":[{\"id\":\"11\",\"name\":\"In Progress\",\"to\":{\"statusCategory\":{\"key\":\"indeterminate\"}}}]}"));
+  enableIntegration("5");
+  taskWithPbi("active");
+  member("m-ali","Ali","ali.yilmaz");
+  assign("m-ali",8);
+  service.request("task-1");
+  drain();
+  clearInvocations(transport);
+
+  db.update("UPDATE sprint_task SET status='done' WHERE id='task-1'");
+  service.request("task-1");
+  drain();
+
+  verify(transport,never()).post(anyString(),anyString(),contains("/transitions"),any());
+  assertEquals("DONE",db.queryForObject("SELECT state FROM jira_task_sync WHERE task_id='task-1'",String.class));
+  assertTrue(note().contains("VBCRF-1001"),note());
+ }
+
  /** A second pass must cost nothing, because the worker reaches every task again and again. */
  @Test void anUnchangedPlanSendsNothingOnTheNextPass(){
   enableIntegration("5");
