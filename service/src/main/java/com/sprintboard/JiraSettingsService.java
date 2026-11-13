@@ -58,7 +58,10 @@ public class JiraSettingsService {
     for(var type:project.path("issueTypes"))
      if(type.path("subtask").asBoolean())subtasks.add(Map.of("id",type.path("id").asText(),"name",type.path("name").asText()));
     result.put("subtaskTypes",subtasks);
-    if(!subtasks.isEmpty())result.put("subtaskRequiredFields",requiredSubtaskFields(c,token,subtasks));
+    if(!subtasks.isEmpty()){
+     var probed=probeSubtaskTypes(c,subtasks);
+     result.put("subtaskRequiredFields",requiredSubtaskFields(c,token,probed,result));
+    }
    }catch(IllegalStateException|IllegalArgumentException e){
     result.put("projectReachable",false);
     result.put("projectError",e.getMessage());
@@ -75,8 +78,30 @@ public class JiraSettingsService {
   * allowed option ids are surfaced here to be copied into subtaskExtraFields.
   */
  private static final Set<String> SENT_BY_SPRINTBOARD=Set.of("project","parent","issuetype","summary","assignee","description","priority","timetracking","reporter");
- private List<Map<String,Object>> requiredSubtaskFields(JiraConfigStore.Config c,String token,List<Map<String,Object>> subtaskTypes){
+
+ /**
+  * Asking every subtask type would be two dozen calls, so the configured mapping decides what to
+  * probe. Before the mapping is filled in there is nothing to configure yet, and a short prefix of
+  * the project's own list is enough to reveal the project-wide mandatory fields.
+  */
+ private List<Map<String,Object>> probeSubtaskTypes(JiraConfigStore.Config c,List<Map<String,Object>> subtaskTypes){
+  var defaults=new JiraFieldDefaults(mapper,c.fieldDefaults());
+  var mapped=defaults.block("subtaskTypeByCategory");
+  var wanted=new LinkedHashSet<String>();
+  if(mapped!=null)mapped.fieldNames().forEachRemaining(key->{
+   String id=mapped.path(key).asText("");
+   if(!id.isBlank())wanted.add(id);
+  });
   var out=new ArrayList<Map<String,Object>>();
+  for(var type:subtaskTypes)if(wanted.contains(String.valueOf(type.get("id"))))out.add(type);
+  if(!out.isEmpty())return out;
+  return subtaskTypes.subList(0,Math.min(PROBE_WITHOUT_MAPPING,subtaskTypes.size()));
+ }
+ private static final int PROBE_WITHOUT_MAPPING=3;
+
+ private List<Map<String,Object>> requiredSubtaskFields(JiraConfigStore.Config c,String token,List<Map<String,Object>> subtaskTypes,Map<String,Object> result){
+  var out=new ArrayList<Map<String,Object>>();
+  String failure=null;
   try{
    var meta=transport.get(c.baseUrl(),token,"/rest/api/2/issue/createmeta",
      Map.of("projectKeys",c.projectKey(),"expand","projects.issuetypes.fields"));
@@ -89,18 +114,46 @@ public class JiraSettingsService {
      var fields=type.path("fields");
      fields.fieldNames().forEachRemaining(id->{
       var field=fields.path(id);
-      if(!field.path("required").asBoolean()||SENT_BY_SPRINTBOARD.contains(id)||field.has("defaultValue"))return;
-      var options=new ArrayList<String>();
-      for(var allowed:field.path("allowedValues"))
-       options.add(allowed.path("value").asText(allowed.path("name").asText())+" = "+allowed.path("id").asText());
-      missing.add(Map.of("id",id,"name",field.path("name").asText(id),"options",options));
+      if(!keep(field,id))return;
+      missing.add(describe(id,field.path("name").asText(id),field));
      });
      if(!missing.isEmpty())out.add(Map.of("type",type.path("name").asText(),"fields",missing));
     }
   }catch(IllegalStateException|IllegalArgumentException unavailable){
-   // createmeta is optional on newer Jira versions; a rejected create still reports the field.
+   failure=unavailable.getMessage();
   }
+  // Jira 9 removed the expanded form above and answers per issue type instead; without this the
+  // mandatory fields stay invisible until a create is rejected.
+  if(out.isEmpty())for(var type:subtaskTypes){
+   String id=String.valueOf(type.get("id"));
+   try{
+    var meta=transport.get(c.baseUrl(),token,"/rest/api/2/issue/createmeta/"+c.projectKey()+"/issuetypes/"+id,
+      Map.of("maxResults","200"));
+    var missing=new ArrayList<Map<String,Object>>();
+    for(var field:meta.path("values")){
+     String fieldId=field.path("fieldId").asText();
+     if(!keep(field,fieldId))continue;
+     missing.add(describe(fieldId,field.path("name").asText(fieldId),field));
+    }
+    if(!missing.isEmpty())out.add(Map.of("type",String.valueOf(type.get("name")),"fields",missing));
+    failure=null;
+   }catch(IllegalStateException|IllegalArgumentException unavailable){
+    if(failure==null)failure=unavailable.getMessage();
+   }
+  }
+  if(out.isEmpty())result.put("subtaskFieldsNote",failure==null
+    ? "Jira bu alt görev tipleri için ek zorunlu alan bildirmedi; subtaskExtraFields boş kalabilir."
+    : "Zorunlu alanlar okunamadı: "+failure);
   return out;
+ }
+ private static boolean keep(com.fasterxml.jackson.databind.JsonNode field,String id){
+  return field.path("required").asBoolean()&&!SENT_BY_SPRINTBOARD.contains(id)&&!field.has("defaultValue");
+ }
+ private static Map<String,Object> describe(String id,String name,com.fasterxml.jackson.databind.JsonNode field){
+  var options=new ArrayList<String>();
+  for(var allowed:field.path("allowedValues"))
+   options.add(allowed.path("value").asText(allowed.path("name").asText())+" = "+allowed.path("id").asText());
+  return Map.of("id",id,"name",name,"options",options);
  }
  private void audit(String action,Map<String,Object> detail){
   try{

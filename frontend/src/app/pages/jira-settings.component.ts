@@ -3,7 +3,7 @@ import {FormsModule} from '@angular/forms';
 import {ApiService} from '../api.service';
 
 interface JiraStatus {baseUrl:string;projectKey:string;boardId:string;defectJql:string;fieldDefaults:string;enabled:boolean;version:number;patConfigured:boolean}
-interface JiraTestResult {connected:boolean;user:string;account?:string;project?:string;projectReachable?:boolean;projectError?:string;subtaskTypes?:{id:string;name:string}[];subtaskRequiredFields?:{type:string;fields:{id:string;name:string;options:string[]}[]}[]}
+interface JiraTestResult {connected:boolean;user:string;account?:string;project?:string;projectReachable?:boolean;projectError?:string;subtaskTypes?:{id:string;name:string}[];subtaskRequiredFields?:{type:string;fields:{id:string;name:string;options:string[]}[]}[];subtaskFieldsNote?:string}
 
 @Component({selector:'app-jira-settings',standalone:true,imports:[FormsModule],templateUrl:'./jira-settings.component.html',styleUrl:'./jira-settings.component.css'})
 export class JiraSettingsComponent implements OnInit,OnDestroy {
