@@ -63,7 +63,7 @@ public class JiraSettingsService {
     result.put("subtaskTypes",subtasks);
     if(!subtasks.isEmpty()){
      var probed=probeSubtaskTypes(c,subtasks);
-     result.put("subtaskRequiredFields",requiredSubtaskFields(c,token,probed,result));
+     result.put("subtaskRequiredFields",requiredSubtaskFields(c,token,probed,result,configuredExtras(c)));
     }
    }catch(IllegalStateException|IllegalArgumentException e){
     result.put("projectReachable",false);
@@ -102,7 +102,19 @@ public class JiraSettingsService {
  }
  private static final int PROBE_WITHOUT_MAPPING=3;
 
- private List<Map<String,Object>> requiredSubtaskFields(JiraConfigStore.Config c,String token,List<Map<String,Object>> subtaskTypes,Map<String,Object> result){
+ /**
+  * Fields already named in subtaskExtraFields are shown whatever Jira says about them. A field
+  * made mandatory by a screen behaviour is reported as optional by createmeta, so the option ids
+  * needed to answer it would otherwise stay out of reach.
+  */
+ private Set<String> configuredExtras(JiraConfigStore.Config c){
+  var extras=new LinkedHashSet<String>();
+  var block=new JiraFieldDefaults(mapper,c.fieldDefaults()).block("subtaskExtraFields");
+  if(block!=null)block.fieldNames().forEachRemaining(extras::add);
+  return extras;
+ }
+
+ private List<Map<String,Object>> requiredSubtaskFields(JiraConfigStore.Config c,String token,List<Map<String,Object>> subtaskTypes,Map<String,Object> result,Set<String> extras){
   var out=new ArrayList<Map<String,Object>>();
   String failure=null;
   try{
@@ -117,7 +129,7 @@ public class JiraSettingsService {
      var fields=type.path("fields");
      fields.fieldNames().forEachRemaining(id->{
       var field=fields.path(id);
-      if(!keep(field,id))return;
+      if(!keep(field,id,extras))return;
       missing.add(describe(id,field.path("name").asText(id),field));
      });
      if(!missing.isEmpty())out.add(Map.of("type",type.path("name").asText(),"fields",missing));
@@ -135,7 +147,7 @@ public class JiraSettingsService {
     var missing=new ArrayList<Map<String,Object>>();
     for(var field:meta.path("values")){
      String fieldId=field.path("fieldId").asText();
-     if(!keep(field,fieldId))continue;
+     if(!keep(field,fieldId,extras))continue;
      missing.add(describe(fieldId,field.path("name").asText(fieldId),field));
     }
     if(!missing.isEmpty())out.add(Map.of("type",String.valueOf(type.get("name")),"fields",missing));
@@ -149,7 +161,8 @@ public class JiraSettingsService {
     : "Zorunlu alanlar okunamadı: "+failure);
   return out;
  }
- private static boolean keep(com.fasterxml.jackson.databind.JsonNode field,String id){
+ private static boolean keep(com.fasterxml.jackson.databind.JsonNode field,String id,Set<String> extras){
+  if(extras.contains(id))return true;
   return field.path("required").asBoolean()&&!SENT_BY_SPRINTBOARD.contains(id)&&!field.has("defaultValue");
  }
  private static Map<String,Object> describe(String id,String name,com.fasterxml.jackson.databind.JsonNode field){
