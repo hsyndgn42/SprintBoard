@@ -16,7 +16,7 @@ export type TaskSubtype = string | null;
 export interface ReserveMember {memberId:string;memberName:string;reservedHours:number;allocatedHours:number;remainingHours:number;overHours:number;coveredHours:number}
 export interface DefectReserveSummary {taskId:string;name:string;sprintId?:string;sprintName?:string;members:ReserveMember[];defectCount:number;reservedHours:number;allocatedHours:number;remainingHours:number;overHours:number;coveredHours:number;unassignedDefectHours:number}
 export interface Task {
-  jiraKey?:string;jiraUrl?:string;
+  jiraKey?:string;jiraUrl?:string;defectLinks?:{key:string;url:string}[];
   reserveCoveredHours?:number;extraPlanHours?:number;scopeOrder?:number;
   reserveTaskId?:string|null;planningHours?:number;
   emergency?:boolean;addedDuringSprint?:boolean;replacementTaskId?:string;replacementTaskName?:string;

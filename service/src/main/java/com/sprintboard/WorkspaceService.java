@@ -117,6 +117,21 @@ public class WorkspaceService {
     }
   }
 
+  /** Defect cards point at the TDEF records named in their title, which is where the team tracks them. */
+  @SuppressWarnings("unchecked")
+  private void defectLinks(List<Map<String, Object>> tasks) {
+    var defects = tasks.stream().filter(task -> "DEFECT".equals(task.get("taskCategory"))).toList();
+    if (defects.isEmpty()) return;
+    jiraOutbox.enrichDefectKeys(defects, "name");
+    String base = jiraOutbox.browseBase();
+    for (var task : defects) {
+      var links = new ArrayList<Map<String, Object>>();
+      for (String key : (List<String>) task.get("defectKeys")) links.add(map("key", key, "url", base.isBlank() ? "" : base + "/browse/" + key));
+      task.put("defectLinks", links);
+      task.remove("defectKeys");
+    }
+  }
+
   public Map<String, Object> sprint(String id) {
     var frozen=closures.read(id);
     if(frozen!=null){var result=new LinkedHashMap<>((Map<String,Object>)frozen.get("sprint"));result.put("closureFrozen",true);result.put("closedAt",frozen.get("closedAt"));result.put("closureSettings",frozen.get("settings"));defects.enrichReporterNames((List<Map<String,Object>>)result.get("items"));return result;}
@@ -146,6 +161,7 @@ public class WorkspaceService {
     for(var task:tasks)if("LEAVE".equals(task.get("workKind"))){for(var a:(List<Map<String,Object>>)task.get("assignments"))a.put("hoursPerDay",memberCapacity.forSprint(id,(String)a.get("memberId"),schedules.forSprint(id).hoursPerDay()).hoursPerDay());}
     DefectReserve.links(jdbc,id,tasks);
     jiraKeys(tasks);
+    defectLinks(tasks);
     flow.enrich(tasks);
     result.put("defectReserves",DefectReserve.enrich(tasks));
     defects.enrich(tasks,"backlogId");
