@@ -2,6 +2,7 @@ package com.sprintboard;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
+import java.time.LocalDate;
 import java.util.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -50,6 +51,7 @@ public class JiraSettingsService {
   result.put("connected",true);
   result.put("user",me.path("displayName").asText(me.path("name").asText()));
   result.put("account",me.path("name").asText());
+  result.put("worklogTool",probeWorklogTool(c,token));
   if(!c.projectKey().isBlank()){
    try{
     var project=transport.get(c.baseUrl(),token,"/rest/api/2/project/"+c.projectKey(),Map.of());
@@ -72,6 +74,28 @@ public class JiraSettingsService {
   }
   audit("connection-tested",Map.of("projectReachable",result.getOrDefault("projectReachable",false)));
   return result;
+ }
+
+ /**
+  * Jira's own worklog endpoint always writes the token owner as author, so logging work in
+  * somebody else's name needs a time-tracking add-on. This only reports what the server has; it
+  * writes nothing, and a missing add-on is an answer rather than a failure.
+  */
+ private String probeWorklogTool(JiraConfigStore.Config c,String token){
+  for(var probe:List.of(
+    Map.entry("Tempo Timesheets","/rest/tempo-timesheets/4/worklogs"),
+    Map.entry("Tempo Timesheets","/rest/tempo-core/1/global-configuration"),
+    Map.entry("Tempo Timesheets","/rest/tempo-timesheets/3/private/config"))){
+   try{
+    transport.get(c.baseUrl(),token,probe.getValue(),Map.of("dateFrom",LocalDate.now().toString(),"dateTo",LocalDate.now().toString()));
+    return probe.getKey()+" bulundu ("+probe.getValue()+")";
+   }catch(RuntimeException unavailable){
+    String why=String.valueOf(unavailable.getMessage());
+    // A refusal still proves the endpoint exists; only a 404 means the add-on is not installed.
+    if(!why.contains("404")&&!why.toLowerCase(Locale.ROOT).contains("not found"))return probe.getKey()+" yüklü görünüyor ama bu yetkiyle okunamadı: "+why;
+   }
+  }
+  return "Tempo bulunamadı";
  }
 
  /** Never record the token itself; only what changed and whether it succeeded. */
