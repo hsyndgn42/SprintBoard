@@ -27,6 +27,7 @@ public class JiraConfigStore {
   "defectProjectKey":"TDEF","defectLinkType":"Relates",
   "subtaskTypeByCategory":{"ANALYZE":"","DESIGN":"","DEV":"","TEST":"","DEFECT":"","BAU":"","OTHER":""},
   "bauSubtaskUsername":"",
+  "worklogFromSprint":"",
   "subtaskExtraFields":{},
   "kpiIssueKey":"RRCA-11438","checklistOptionId":"39621","fallbackEpicKey":""}""";
 

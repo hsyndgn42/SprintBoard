@@ -14,8 +14,8 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class JiraPbiWorker {
- private final JiraPbiService pbi; private final JiraSprintService sprints; private final JiraAssignmentService assignments; private final boolean enabled;
- public JiraPbiWorker(JiraPbiService pbi,JiraSprintService sprints,JiraAssignmentService assignments,@Value("${sprintboard.jira.worker-enabled:true}") boolean enabled){this.pbi=pbi;this.sprints=sprints;this.assignments=assignments;this.enabled=enabled;}
+ private final JiraPbiService pbi; private final JiraSprintService sprints; private final JiraAssignmentService assignments; private final JiraWorklogService worklogs; private final boolean enabled;
+ public JiraPbiWorker(JiraPbiService pbi,JiraSprintService sprints,JiraAssignmentService assignments,JiraWorklogService worklogs,@Value("${sprintboard.jira.worker-enabled:true}") boolean enabled){this.pbi=pbi;this.sprints=sprints;this.assignments=assignments;this.worklogs=worklogs;this.enabled=enabled;}
 
  @Scheduled(fixedDelay=2000,initialDelay=20000) public void scheduled(){if(enabled)tick();}
 
@@ -35,6 +35,9 @@ public class JiraPbiWorker {
   // Owners and subtasks need the PBI to exist but not the sprint, so they are tried before it.
   try{if(assignments.syncNext())return;}
   catch(RuntimeException unexpected){return;/* the task row keeps its own error state */}
+  // Timesheets come last of the per-task work: they need the subtasks, and nothing else waits on them.
+  try{if(worklogs.logNext())return;}
+  catch(RuntimeException unexpected){return;/* the pair keeps its own retry state */}
   try{sprints.syncNext();}
   catch(RuntimeException unexpected){/* the sprint row keeps its own error state */}
  }

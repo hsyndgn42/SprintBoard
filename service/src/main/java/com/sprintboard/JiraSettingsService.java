@@ -52,6 +52,7 @@ public class JiraSettingsService {
   result.put("user",me.path("displayName").asText(me.path("name").asText()));
   result.put("account",me.path("name").asText());
   result.put("worklogTool",probeWorklogTool(c,token));
+  result.put("worklogState",worklogState(c));
   if(!c.projectKey().isBlank()){
    try{
     var project=transport.get(c.baseUrl(),token,"/rest/api/2/project/"+c.projectKey(),Map.of());
@@ -98,6 +99,15 @@ public class JiraSettingsService {
   }
   return "Tempo bulunamadı ("+String.join("; ",notes)+")";
  }
+ /** What has been written to Tempo so far and the latest refusal, so a silent failure is visible. */
+ private String worklogState(JiraConfigStore.Config c){
+  String from=new JiraFieldDefaults(mapper,c.fieldDefaults()).text("worklogFromSprint","").trim();
+  if(!from.matches("[0-9]{1,6}"))return "Kapalı: worklogFromSprint ayarında ilk sprint numarası yazılı değil.";
+  int written=db.queryForObject("SELECT COUNT(*) FROM jira_worklog_entry",Integer.class);
+  var failures=db.queryForList("SELECT last_error FROM jira_worklog_retry ORDER BY next_attempt_at DESC LIMIT 1",String.class);
+  return "Sprint "+from+" ve sonrası için açık; "+written+" kayıt yazıldı."+(failures.isEmpty()?"":" Son hata: "+failures.getFirst());
+ }
+
  /** Never record the token itself; only what changed and whether it succeeded. */
  /**
   * Fields the subtask screen demands beyond the ones SprintBoard always sends. A project can make
