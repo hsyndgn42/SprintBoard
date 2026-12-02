@@ -102,14 +102,19 @@ public class WorkspaceService {
    * reports can link out without every reader opening the backlog first.
    */
   private void jiraKeys(List<Map<String, Object>> tasks) {
-    for (var task : tasks) task.put("jiraKey", "");
+    for (var task : tasks) { task.put("jiraKey", ""); task.put("jiraUrl", ""); }
     var ids = tasks.stream().map(task -> Objects.toString(task.get("backlogId"), "")).filter(id -> !id.isEmpty()).distinct().toList();
     if (ids.isEmpty()) return;
+    String base = jiraOutbox.browseBase();
     var keys = new HashMap<String, String>();
     for (var row : jdbc.queryForList("SELECT local_id,jira_issue_key FROM jira_issue_link WHERE local_kind='backlog' AND state='SENT' AND local_id IN ("
         + String.join(",", java.util.Collections.nCopies(ids.size(), "?")) + ")", ids.toArray()))
       keys.put(Objects.toString(row.get("local_id"), ""), Objects.toString(row.get("jira_issue_key"), ""));
-    for (var task : tasks) task.put("jiraKey", keys.getOrDefault(Objects.toString(task.get("backlogId"), ""), ""));
+    for (var task : tasks) {
+      String key = keys.getOrDefault(Objects.toString(task.get("backlogId"), ""), "");
+      task.put("jiraKey", key);
+      task.put("jiraUrl", key.isBlank() || base.isBlank() ? "" : base + "/browse/" + key);
+    }
   }
 
   public Map<String, Object> sprint(String id) {

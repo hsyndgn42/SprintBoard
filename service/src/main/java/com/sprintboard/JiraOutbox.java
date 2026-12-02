@@ -41,6 +41,15 @@ public class JiraOutbox {
   claim(backlogId);
  }
 
+ /** Base address for links to Jira, empty while the integration is off so no dead link is shown. */
+ public String browseBase(){
+  var config=configs.load();
+  if(!config.enabled())return "";
+  String base=config.baseUrl().trim();
+  while(base.endsWith("/"))base=base.substring(0,base.length()-1);
+  return base;
+ }
+
  /**
   * Catches everything that was planned into the sprint before the integration existed, and any
   * item whose queue row was dropped. Rows that already exist are skipped, so starting a sprint

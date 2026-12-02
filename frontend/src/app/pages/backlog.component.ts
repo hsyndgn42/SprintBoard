@@ -141,7 +141,7 @@ export class BacklogComponent implements OnInit, OnDestroy {
   get visible(): BacklogItem[] {
     const q = this.query.trim().toLocaleLowerCase('tr-TR');
     return this.items.filter(item => matchesBacklogView(item,this.filter) && (!this.typeFilter || item.taskCategory === this.typeFilter) &&
-      (!q || `${item.title} ${item.externalId}`.toLocaleLowerCase('tr-TR').includes(q)) &&
+      (!q || `${item.title} ${item.externalId} ${item.jiraKey ?? ''}`.toLocaleLowerCase('tr-TR').includes(q)) &&
       (!this.roadmapFilter || (this.roadmapFilter === 'none' ? !item.roadmapId : item.roadmapId === this.roadmapFilter)) &&
       (!this.sprintFilter || (this.sprintFilter === 'none' ? !item.sprintId : item.sprintId === this.sprintFilter)) &&
       (!this.priorityFilter || item.priority===this.priorityFilter) &&

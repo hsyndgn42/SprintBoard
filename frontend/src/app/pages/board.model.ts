@@ -9,7 +9,7 @@ export const BOARD_COLUMNS = [
 const normalize = (value:string) => value.toLocaleLowerCase('tr-TR').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/ı/g,'i');
 export function filterBoard(items:Task[], filters:BoardFilters):Task[] {
   const query=normalize(filters.query.trim());
-  return items.filter(item=>(!query||normalize([item.name,item.externalId,item.criteria,item.statusNote].filter(Boolean).join(' ')).includes(query))
+  return items.filter(item=>(!query||normalize([item.name,item.externalId,item.jiraKey,item.criteria,item.statusNote].filter(Boolean).join(' ')).includes(query))
     && (!filters.memberId||(filters.memberId==='__unassigned__'?item.assignments.length===0:item.assignments.some(a=>a.memberId===filters.memberId)))
     && (!filters.category||item.taskCategory===filters.category)
     && (!filters.subtype||(filters.subtype==='__none__'?!item.taskSubtype:item.taskSubtype===filters.subtype)));
