@@ -276,6 +276,23 @@ class JiraAssignmentTest {
   assertEquals("m-ali",db.queryForObject("SELECT member_id FROM jira_subtask_link WHERE task_id='task-1'",String.class));
  }
 
+ /** The nominated person keeps the record even when planning put the work on somebody else. */
+ @Test void routineWorkOpensTheSubtaskEvenWhenTheNominatedPersonIsNotAssigned(){
+  enableIntegration("5","ali.yilmaz");
+  taskWithPbi("active");
+  db.update("UPDATE sprint_task SET task_category='BAU',task_subtype='MEETING' WHERE id='task-1'");
+  db.update("UPDATE backlog_item SET task_category='BAU',task_subtype='MEETING' WHERE id='backlog-1'");
+  member("m-ali","Ali","ali.yilmaz");
+  member("m-can","Can","can.demir");
+  assign("m-can",12);
+
+  service.request("task-1");
+  drain();
+
+  verify(transport,times(1)).post(anyString(),anyString(),eq("/rest/api/2/issue"),any());
+  assertEquals("m-ali",db.queryForObject("SELECT member_id FROM jira_subtask_link WHERE task_id='task-1'",String.class));
+ }
+
  /**
   * Jira puts different fields on different screens and refuses anything that is not on the one it
   * is using, so the same extra-field list cannot suit every subtask type.

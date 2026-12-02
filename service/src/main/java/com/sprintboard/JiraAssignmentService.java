@@ -144,7 +144,19 @@ public class JiraAssignmentService {
     done(taskId,join(note,"Jira ayarlarında bauSubtaskUsername tanımlı değil; BAU işi için alt görev açılmadı."));
     return false;
    }
-   subtaskPeople=usable.stream().filter(p->only.equalsIgnoreCase(Objects.toString(p.get("JIRA_USERNAME"),""))).toList();
+   // The record belongs to this person whether or not the planning page names them, because
+   // routine work is often planned onto others while one person still has to account for it.
+   var keeper=db.queryForList("SELECT id,name,jira_username FROM member WHERE LOWER(jira_username)=?",only.toLowerCase(Locale.ROOT));
+   if(keeper.isEmpty()){
+    done(taskId,join(note,"bauSubtaskUsername ("+only+") hiçbir üyenin Jira kullanıcı adıyla eşleşmiyor; alt görev açılmadı."));
+    return false;
+   }
+   var mine=new HashMap<String,Object>();
+   mine.put("MEMBER_ID",keeper.getFirst().get("ID"));
+   mine.put("JIRA_USERNAME",keeper.getFirst().get("JIRA_USERNAME"));
+   mine.put("ESTIMATED_HOURS",usable.stream().filter(p->only.equalsIgnoreCase(Objects.toString(p.get("JIRA_USERNAME"),""))).findFirst()
+     .map(p->p.get("ESTIMATED_HOURS")).orElse(0));
+   subtaskPeople=List.of(mine);
   }
 
   var known=new HashSet<>(db.queryForList("SELECT member_id FROM jira_subtask_link WHERE task_id=?",String.class,taskId));
