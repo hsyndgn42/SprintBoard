@@ -18,7 +18,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 /** Effort of finished work is written to Tempo per person, a working day at a time. */
 class JiraWorklogTest {
- static final String TEMPO="/rest/tempo-timesheets/3/worklogs";
+ static final String TEMPO="/rest/tempo-timesheets/4/worklogs";
  @TempDir Path folder;
  JdbcTemplate db; JiraConfigStore configs; JiraTransport transport; JiraWorklogService service; JiraSettingsService settings;
  ObjectMapper mapper=new ObjectMapper();

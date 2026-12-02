@@ -28,7 +28,7 @@ import org.springframework.stereotype.Service;
 public class JiraWorklogService {
  private static final int MAX_ATTEMPTS=8;
  private static final long[] BACKOFF_SECONDS={60,300,900,1800,3600,7200,14400,28800};
- private static final String TEMPO_WORKLOGS="/rest/tempo-timesheets/3/worklogs";
+ private static final String TEMPO_WORKLOGS="/rest/tempo-timesheets/4/worklogs",TEMPO_WORKLOGS_V3="/rest/tempo-timesheets/3/worklogs";
  private static final double EPSILON=0.01;
  private static final ZoneId ZONE=ZoneId.of("Europe/Istanbul");
 
@@ -45,7 +45,7 @@ public class JiraWorklogService {
   int from=firstSprint(config);
   if(from<=0)return false;
   var due=db.queryForList("""
-    SELECT t.id task_id,t.title,a.member_id,m.jira_username,sl.jira_issue_key,s.id sprint_id,s.start_date,s.end_date,
+    SELECT t.id task_id,t.title,a.member_id,m.jira_username,sl.jira_issue_key,sl.jira_issue_id,s.id sprint_id,s.start_date,s.end_date,
            a.estimated_hours-COALESCE((SELECT SUM(e.hours) FROM jira_worklog_entry e WHERE e.task_id=t.id AND e.member_id=a.member_id),0) remaining,
            COALESCE(r.attempts,0) attempts
     FROM assignment a
@@ -84,11 +84,16 @@ public class JiraWorklogService {
   String username=String.valueOf(row.get("JIRA_USERNAME")),issue=String.valueOf(row.get("JIRA_ISSUE_KEY"));
   var body=mapper.createObjectNode();
   body.put("worker",workerKey(config,username));
-  body.put("originTaskId",issue);
+  // Tempo wants the numeric issue id here; the key makes its server answer 500.
+  body.put("originTaskId",((Number)row.get("JIRA_ISSUE_ID")).longValue());
   body.put("started",plan.day().toString());
   body.put("timeSpentSeconds",Math.round(plan.hours()*3600));
   body.put("comment","SprintBoard: "+Objects.toString(row.get("TITLE"),""));
-  transport.post(config.baseUrl(),configs.token(),TEMPO_WORKLOGS,body);
+  try{transport.post(config.baseUrl(),configs.token(),TEMPO_WORKLOGS,body);}
+  catch(JiraTransport.Rejected notThere){
+   if(!notThere.getMessage().contains("bulunamadı"))throw notThere;
+   transport.post(config.baseUrl(),configs.token(),TEMPO_WORKLOGS_V3,body);
+  }
 
   db.update("INSERT INTO jira_worklog_entry(id,task_id,member_id,work_day,hours,issue_key,created_at) VALUES(?,?,?,?,?,?,?)",
     "jirawl-"+UUID.randomUUID(),taskId,memberId,java.sql.Date.valueOf(plan.day()),plan.hours(),issue,now());
