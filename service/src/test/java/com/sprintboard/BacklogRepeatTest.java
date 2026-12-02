@@ -28,6 +28,18 @@ class BacklogRepeatTest {
    assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM sprint_task WHERE backlog_id=?",Integer.class,result.get("id")));
  }
 
+ @Test void repeatingUnfinishedWorkKeepsTheJiraPbiButFinishedWorkGetsANewOne(){
+   String undone=item("Yarım kalan"),done=item("Biten");
+   for(String[] s:new String[][]{{undone,"Undone","VBCRF-10"},{done,"Done","VBCRF-11"}}){
+     db.update("UPDATE backlog_item SET state=? WHERE id=?",s[1],s[0]);
+     db.update("INSERT INTO jira_issue_link(id,local_kind,local_id,jira_issue_id,jira_issue_key,state,created_at,updated_at) VALUES(?,'backlog',?,1,?,'SENT','t','t')","l-"+s[0],s[0],s[2]);
+   }
+   String carried=w.repeatBacklog(undone,Map.of()).get("id").toString();
+   String repeated=w.repeatBacklog(done,Map.of()).get("id").toString();
+   assertEquals("VBCRF-10",db.queryForObject("SELECT jira_issue_key FROM jira_issue_link WHERE local_id=? AND state='SENT'",String.class,carried));
+   assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM jira_issue_link WHERE local_id=?",Integer.class,repeated));
+ }
+
  @Test void repeatingIntoAPlannedSprintCreatesBothTheCopyAndItsTask(){
    String source=item("Sprinte tekrar"),sprint=planned("Tekrar QA","2030-03-04","2030-03-22");
    var result=w.repeatBacklog(source,Map.of("sprintId",sprint));

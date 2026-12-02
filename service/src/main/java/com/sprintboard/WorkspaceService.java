@@ -1013,6 +1013,13 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
     jdbc.update("UPDATE backlog_item SET priority=?,owner_id=? WHERE id=?",row.get("PRIORITY"),row.get("OWNER_ID"),nextId);
     jdbc.update("INSERT INTO backlog_dependency(backlog_id,depends_on_id) SELECT ?,depends_on_id FROM backlog_dependency WHERE backlog_id=?",nextId,id);
     if("DEFECT".equals(row.get("TASK_CATEGORY")))defects.copy(id,nextId);
+    // Unfinished work is the same piece of work in Jira, so the copy inherits the PBI instead of
+    // opening a second one next to it. Finished work repeated later is new work and gets its own.
+    if("Undone".equals(row.get("STATE")))
+      jdbc.update("INSERT INTO jira_issue_link(id,local_kind,local_id,jira_issue_id,jira_issue_key,state,created_at,updated_at) "
+          +"SELECT ?,'backlog',?,jira_issue_id,jira_issue_key,'SENT',created_at,? FROM jira_issue_link "
+          +"WHERE local_kind='backlog' AND local_id=? AND state='SENT' AND jira_issue_key IS NOT NULL AND jira_issue_key<>''",
+          "jiralink-"+java.util.UUID.randomUUID(),nextId,Instant.now().toString(),id);
     audit("backlog", nextId, "repeated", map("repeatOfId", id, "sprintId", sprintId.isBlank() ? null : sprintId));
     if (sprintId.isBlank()) return map("id", nextId, "repeatOfId", id, "sprintId", null, "taskId", null, "readinessWarnings", List.of());
     var check = (Map<String, Object>) readiness(nextId).get("readiness");

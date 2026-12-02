@@ -263,9 +263,12 @@ public class JiraAssignmentService {
   int claimed=0;
   try{
    var found=transport.get(config.baseUrl(),configs.token(),"/rest/api/2/search",
-     Map.of("jql","parent="+pbiKey,"fields","assignee","maxResults","100"));
+     Map.of("jql","parent="+pbiKey,"fields","assignee,status","maxResults","100"));
    var taken=new HashSet<String>();
    for(var issue:found.path("issues")){
+    // Finished subtasks from an earlier sprint stay as the record of that work; the new sprint
+    // gets its own, otherwise the carried-over work would start out already closed.
+    if("done".equals(issue.path("fields").path("status").path("statusCategory").path("key").asText("")))continue;
     String username=issue.path("fields").path("assignee").path("name").asText("").toLowerCase(Locale.ROOT);
     var person=byUsername.get(username);
     if(username.isBlank()||person==null||!taken.add(username))continue;

@@ -132,6 +132,21 @@ class JiraAssignmentTest {
   assertEquals("VBCRF-1500",db.queryForObject("SELECT jira_issue_key FROM jira_subtask_link WHERE task_id='task-1'",String.class));
  }
 
+ /** A finished subtask belongs to the sprint that did the work; carried-over work starts a new one. */
+ @Test void aFinishedSubtaskFromAnEarlierSprintIsNotAdopted()throws Exception{
+  when(transport.get(anyString(),anyString(),eq("/rest/api/2/search"),any()))
+    .thenReturn(mapper.readTree("{\"issues\":[{\"id\":7003,\"key\":\"VBCRF-1700\",\"fields\":{\"assignee\":{\"name\":\"ali.yilmaz\"},\"status\":{\"statusCategory\":{\"key\":\"done\"}}}}]}"));
+  enableIntegration("5");
+  taskWithPbi("active");
+  member("m-ali","Ali","ali.yilmaz");
+  assign("m-ali",8);
+
+  service.request("task-1");
+  drain();
+
+  verify(transport).post(anyString(),anyString(),eq("/rest/api/2/issue"),any());
+ }
+
  /** Only the people on the task are claimed; a stranger's subtask stays out of SprintBoard. */
  @Test void anExistingSubtaskForSomebodyElseDoesNotStopTheRealOneFromBeingOpened()throws Exception{
   when(transport.get(anyString(),anyString(),eq("/rest/api/2/search"),any()))
