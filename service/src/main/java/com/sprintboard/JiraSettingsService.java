@@ -82,22 +82,22 @@ public class JiraSettingsService {
   * writes nothing, and a missing add-on is an answer rather than a failure.
   */
  private String probeWorklogTool(JiraConfigStore.Config c,String token){
-  for(var probe:List.of(
-    Map.entry("Tempo Timesheets","/rest/tempo-timesheets/4/worklogs"),
-    Map.entry("Tempo Timesheets","/rest/tempo-core/1/global-configuration"),
-    Map.entry("Tempo Timesheets","/rest/tempo-timesheets/3/private/config"))){
+  var notes=new ArrayList<String>();
+  for(String path:List.of("/rest/tempo-timesheets/4/worklogs","/rest/tempo-timesheets/3/worklogs","/rest/tempo-core/1/global-configuration")){
    try{
-    transport.get(c.baseUrl(),token,probe.getValue(),Map.of("dateFrom",LocalDate.now().toString(),"dateTo",LocalDate.now().toString()));
-    return probe.getKey()+" bulundu ("+probe.getValue()+")";
-   }catch(RuntimeException unavailable){
-    String why=String.valueOf(unavailable.getMessage());
-    // A refusal still proves the endpoint exists; only a 404 means the add-on is not installed.
-    if(!why.contains("404")&&!why.toLowerCase(Locale.ROOT).contains("not found"))return probe.getKey()+" yüklü görünüyor ama bu yetkiyle okunamadı: "+why;
+    transport.get(c.baseUrl(),token,path,Map.of("dateFrom",LocalDate.now().toString(),"dateTo",LocalDate.now().toString()));
+    return "Tempo Timesheets bulundu ("+path+")";
+   }catch(JiraTransport.Rejected refused){
+    String why=String.valueOf(refused.getMessage());
+    // The transport words a 404 as "bulunamadı"; a 401/403 means the endpoint exists but this token may not read it.
+    if(why.contains("bulunamadı")){notes.add(path+": yok");continue;}
+    return "Tempo uç noktası var ("+path+") ama bu yetkiyle okunamadı: "+why;
+   }catch(RuntimeException other){
+    notes.add(path+": "+other.getMessage());
    }
   }
-  return "Tempo bulunamadı";
+  return "Tempo bulunamadı ("+String.join("; ",notes)+")";
  }
-
  /** Never record the token itself; only what changed and whether it succeeded. */
  /**
   * Fields the subtask screen demands beyond the ones SprintBoard always sends. A project can make

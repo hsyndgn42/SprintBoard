@@ -65,7 +65,7 @@ public class JiraTransport {
  }
 
  static URI endpoint(String baseUrl,String path,Map<String,String> query){
-  if(path.contains("..")||!(path.startsWith("/rest/api/2/")||path.startsWith("/rest/agile/1.0/")))throw new IllegalArgumentException("Jira adresi desteklenmiyor.");
+  if(path.contains("..")||!(path.startsWith("/rest/api/2/")||path.startsWith("/rest/agile/1.0/")||path.startsWith("/rest/tempo-timesheets/")||path.startsWith("/rest/tempo-core/")))throw new IllegalArgumentException("Jira adresi desteklenmiyor.");
   URI base;
   try{base=URI.create(baseUrl.endsWith("/")?baseUrl.substring(0,baseUrl.length()-1):baseUrl);}
   catch(Exception e){throw new IllegalArgumentException("Jira adresi geçersiz.");}
