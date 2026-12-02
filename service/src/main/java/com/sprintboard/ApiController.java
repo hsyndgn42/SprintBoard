@@ -107,6 +107,7 @@ public class ApiController {
     return ResponseEntity.status(201).body(workspace.createLeave(input));
   }
   @PutMapping("/leaves/{id}") public ResponseEntity<?> updateLeave(@PathVariable String id,@RequestBody Map<String,Object> input){return found(workspace.updateLeave(id,input));}
+  @DeleteMapping("/leaves/{id}") public ResponseEntity<?> deleteLeave(@PathVariable String id){return workspace.deleteLeave(id)?ResponseEntity.noContent().build():ResponseEntity.notFound().build();}
   @GetMapping("/overtime/balances") public Object overtimeBalances(){return workspace.overtimeBalances();}
   @PostMapping("/calendar") public ResponseEntity<?> createNonWorkingDay(@RequestBody Map<String, Object> input) {
     return ResponseEntity.status(201).body(workspace.createNonWorkingDay(input));

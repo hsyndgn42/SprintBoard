@@ -91,6 +91,24 @@ public class LeaveLedgerService {
     j.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json) VALUES(CURRENT_TIMESTAMP,'leave',?,?,?)",saved,id==null?"created":"updated",m.valueToTree(Map.of("actor",TaskActivity.actor(),"input",input,"overtimeHours",hours,"overtimeAccounting",accounting)).toString());
     return Map.of("id",saved,"days",days,"overtimeHours",hours,"overtimeAccounting",accounting);
   }
+  /**
+   * A leave that was entered but never taken has to be removable; cutting it down to half a day
+   * is not the same thing. The overtime balance is derived from the remaining records, so a
+   * deduction disappears with the row and nothing needs to be handed back separately.
+   */
+  public boolean delete(String id){
+    var rows=j.queryForList("SELECT * FROM leave_record WHERE id=? FOR UPDATE",id);
+    if(rows.isEmpty())return false;
+    var row=rows.getFirst();
+    if(j.queryForObject("SELECT COUNT(*) FROM sprint_closure WHERE sprint_id=?",Integer.class,row.get("SPRINT_ID"))>0)
+      throw new IllegalArgumentException("Kapanış özeti sabitlenmiş sprintteki izin silinemez; yalnız izin türü düzeltilebilir.");
+    j.update("UPDATE leave_request SET entry_id=NULL WHERE entry_id=?",id);
+    j.update("DELETE FROM leave_record WHERE id=?",id);
+    j.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json) VALUES(CURRENT_TIMESTAMP,'leave',?,'deleted',?)",id,
+      m.valueToTree(Map.of("actor",TaskActivity.actor(),"memberId",Objects.toString(row.get("MEMBER_ID"),""),"sprintId",Objects.toString(row.get("SPRINT_ID"),""),
+        "days",n(row,"DAYS"),"leaveType",Objects.toString(row.get("LEAVE_TYPE"),""),"overtimeHours",n(row,"OVERTIME_HOURS"))).toString());
+    return true;
+  }
   public static void validateBackup(JsonNode tables){
     var sprintNumbers=new HashMap<String,Integer>();tables.path("sprint").forEach(s->sprintNumbers.put(s.path("id").asText(),s.path("number").asInt()));
     var latest=new HashMap<String,JsonNode>();

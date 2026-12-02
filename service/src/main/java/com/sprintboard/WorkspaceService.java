@@ -585,6 +585,7 @@ public class WorkspaceService {
   }
   @Transactional
   public Map<String,Object> updateLeave(String id,Map<String,Object> input){return new LeaveLedgerService(jdbc,mapper).save(id,input);}
+  @Transactional public boolean deleteLeave(String id){return new LeaveLedgerService(jdbc,mapper).delete(id);}
   @Transactional(readOnly=true,isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
   public List<Map<String,Object>> overtimeBalances(){return new LeaveLedgerService(jdbc,mapper).balances();}
   public List<Map<String, Object>> calendar() {
