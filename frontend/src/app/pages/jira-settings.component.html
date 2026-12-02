@@ -54,8 +54,6 @@
         @if (testResult.projectReachable === false) { <div><dt>Proje</dt><dd>{{ testResult.projectError }}</dd></div> }
         @if (testResult.subtaskTypes?.length) { <div><dt>Alt görev tipleri</dt><dd>@for (type of testResult.subtaskTypes; track type.id) { <span class="subtask-type">{{ type.name }} · <code>{{ type.id }}</code></span> }<small>Alan tanımlarındaki <code>subtaskTypeByCategory</code> eşlemesinde her kategori için bunlardan birinin id'si yazılmalı.</small></dd></div> }
         @if (testResult.subtaskRequiredFields?.length) { <div><dt>Alt görev zorunlu alanları</dt><dd>@for (group of testResult.subtaskRequiredFields; track group.type) { <span class="subtask-type">{{ group.type }}: @for (field of group.fields; track field.id) { <code>{{ field.id }}</code> {{ field.name }}@if (field.options.length) { <small>Seçenekler: {{ field.options.join(' · ') }}</small> } }</span> }<small><code>subtaskExtraFields</code> içine bu alanları ekleyin.</small></dd></div> }
-        @if (testResult.worklogTool) { <div><dt>Worklog aracı</dt><dd>{{ testResult.worklogTool }}</dd></div> }
-        @if (testResult.worklogState) { <div><dt>Worklog durumu</dt><dd>{{ testResult.worklogState }}</dd></div> }
         @if (testResult.subtaskFieldsNote) { <div><dt>Alt görev zorunlu alanları</dt><dd>{{ testResult.subtaskFieldsNote }}</dd></div> }
       </dl>
     }

@@ -65,7 +65,7 @@ public class JiraTransport {
  }
 
  static URI endpoint(String baseUrl,String path,Map<String,String> query){
-  if(path.contains("..")||!(path.startsWith("/rest/api/2/")||path.startsWith("/rest/agile/1.0/")||path.startsWith("/rest/tempo-timesheets/")||path.startsWith("/rest/tempo-core/")))throw new IllegalArgumentException("Jira adresi desteklenmiyor.");
+  if(path.contains("..")||!(path.startsWith("/rest/api/2/")||path.startsWith("/rest/agile/1.0/")))throw new IllegalArgumentException("Jira adresi desteklenmiyor.");
   URI base;
   try{base=URI.create(baseUrl.endsWith("/")?baseUrl.substring(0,baseUrl.length()-1):baseUrl);}
   catch(Exception e){throw new IllegalArgumentException("Jira adresi geçersiz.");}
@@ -117,10 +117,7 @@ public class JiraTransport {
   if(status>=200&&status<300)return json;
   if(status==401||status==403)throw new Rejected("Jira tokenı geçersiz veya yetkisiz. Ayarlardan yeni bir token girin.");
   if(status==404)throw new Rejected("Jira kaydı bulunamadı ya da görme yetkiniz yok.");
-  if(status>=500){
-   String why=json.path("message").asText(json.path("errorMessage").asText(""));
-   throw new IllegalStateException("Jira sunucusu yanıt veremedi ("+status+(why.isEmpty()?"":": "+why.substring(0,Math.min(160,why.length())))+"); daha sonra tekrar denenecek.");
-  }
+  if(status>=500)throw new IllegalStateException("Jira sunucusu yanıt veremedi; daha sonra tekrar denenecek.");
   throw new Rejected(detail(json));
  }
 

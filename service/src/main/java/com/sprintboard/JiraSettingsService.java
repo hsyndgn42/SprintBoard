@@ -2,7 +2,6 @@ package com.sprintboard;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
-import java.time.LocalDate;
 import java.util.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -51,8 +50,6 @@ public class JiraSettingsService {
   result.put("connected",true);
   result.put("user",me.path("displayName").asText(me.path("name").asText()));
   result.put("account",me.path("name").asText());
-  result.put("worklogTool",probeWorklogTool(c,token));
-  result.put("worklogState",worklogState(c));
   if(!c.projectKey().isBlank()){
    try{
     var project=transport.get(c.baseUrl(),token,"/rest/api/2/project/"+c.projectKey(),Map.of());
@@ -75,37 +72,6 @@ public class JiraSettingsService {
   }
   audit("connection-tested",Map.of("projectReachable",result.getOrDefault("projectReachable",false)));
   return result;
- }
-
- /**
-  * Jira's own worklog endpoint always writes the token owner as author, so logging work in
-  * somebody else's name needs a time-tracking add-on. This only reports what the server has; it
-  * writes nothing, and a missing add-on is an answer rather than a failure.
-  */
- private String probeWorklogTool(JiraConfigStore.Config c,String token){
-  var notes=new ArrayList<String>();
-  for(String path:List.of("/rest/tempo-timesheets/4/worklogs","/rest/tempo-timesheets/3/worklogs","/rest/tempo-core/1/global-configuration")){
-   try{
-    transport.get(c.baseUrl(),token,path,Map.of("dateFrom",LocalDate.now().toString(),"dateTo",LocalDate.now().toString()));
-    return "Tempo Timesheets bulundu ("+path+")";
-   }catch(JiraTransport.Rejected refused){
-    String why=String.valueOf(refused.getMessage());
-    // The transport words a 404 as "bulunamadı"; a 401/403 means the endpoint exists but this token may not read it.
-    if(why.contains("bulunamadı")){notes.add(path+": yok");continue;}
-    return "Tempo uç noktası var ("+path+") ama bu yetkiyle okunamadı: "+why;
-   }catch(RuntimeException other){
-    notes.add(path+": "+other.getMessage());
-   }
-  }
-  return "Tempo bulunamadı ("+String.join("; ",notes)+")";
- }
- /** What has been written to Tempo so far and the latest refusal, so a silent failure is visible. */
- private String worklogState(JiraConfigStore.Config c){
-  String from=new JiraFieldDefaults(mapper,c.fieldDefaults()).text("worklogFromSprint","").trim();
-  if(!from.matches("[0-9]{1,6}"))return "Kapalı: worklogFromSprint ayarında ilk sprint numarası yazılı değil.";
-  int written=db.queryForObject("SELECT COUNT(*) FROM jira_worklog_entry",Integer.class);
-  var failures=db.queryForList("SELECT last_error FROM jira_worklog_retry ORDER BY next_attempt_at DESC LIMIT 1",String.class);
-  return "Sprint "+from+" ve sonrası için açık; "+written+" kayıt yazıldı."+(failures.isEmpty()?"":" Son hata: "+failures.getFirst());
  }
 
  /** Never record the token itself; only what changed and whether it succeeded. */
