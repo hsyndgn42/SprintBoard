@@ -36,7 +36,8 @@ public class JiraConfigStore {
  /** patConfigured replaces the token itself; the secret never travels back to the browser. */
  public record Config(String baseUrl,String projectKey,String boardId,String defectJql,String fieldDefaults,boolean enabled,int version,boolean patConfigured){}
 
- public Config load(){
+ public Config load(){return RequestMemo.get("jira:cfg",this::read);}
+ private Config read(){
   var rows=db.query("SELECT * FROM jira_config WHERE id=1",(r,n)->new Config(trimUrl(r.getString("base_url")),r.getString("project_key"),r.getString("board_id"),r.getString("defect_jql"),r.getString("field_defaults"),r.getBoolean("enabled"),r.getInt("version"),!r.getString("pat_secret").isBlank()));
   return rows.isEmpty()?new Config("","","",DEFAULT_DEFECT_JQL,DEFAULT_FIELDS,false,0,false):rows.getFirst();
  }

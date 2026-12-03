@@ -25,7 +25,12 @@ public class WorkScheduleService {
   }
   private Policy decode(String value){try{return parse(mapper.readTree(value));}catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalArgumentException("Çalışma düzeni okunamadı.",e);}}
   public Policy at(LocalDate date){return RequestMemo.get("ws:at:"+date,()->load(date));}
-  private Policy load(LocalDate date){var rows=jdbc.queryForList("SELECT setting_value FROM product_setting WHERE setting_key LIKE 'work_schedule:%' AND setting_key<=? ORDER BY setting_key DESC FETCH FIRST 1 ROWS ONLY",String.class,DATED+date);return rows.isEmpty()?legacy():decode(rows.getFirst());}
+  private Policy load(LocalDate date){
+    if(RequestMemo.active()){
+      List<Map.Entry<String,String>> all=RequestMemo.get("ws:dated",()->{var l=new ArrayList<Map.Entry<String,String>>();jdbc.query("SELECT setting_key,setting_value FROM product_setting WHERE setting_key LIKE 'work_schedule:%' ORDER BY setting_key DESC",rs->{l.add(Map.entry(rs.getString(1),rs.getString(2)));});return l;});
+      String limit=DATED+date;for(var e:all)if(e.getKey().compareTo(limit)<=0)return decode(e.getValue());return legacy();
+    }
+    var rows=jdbc.queryForList("SELECT setting_value FROM product_setting WHERE setting_key LIKE 'work_schedule:%' AND setting_key<=? ORDER BY setting_key DESC FETCH FIRST 1 ROWS ONLY",String.class,DATED+date);return rows.isEmpty()?legacy():decode(rows.getFirst());}
   public Policy forSprint(String id){return RequestMemo.get("ws:sprint:"+id,()->loadSprint(id));}
   private Policy loadSprint(String id){var rows=jdbc.queryForList("SELECT setting_value FROM product_setting WHERE setting_key=?",String.class,SPRINT+id);return rows.isEmpty()?legacy():decode(rows.getFirst());}
   public void capture(String id,LocalDate start){write(SPRINT+id,at(start));}

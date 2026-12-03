@@ -672,8 +672,9 @@ public class WorkspaceService {
         for (LocalDate day : eligible) datedLeaveFraction.merge(day, fraction, Math::max);
       }
       double leaveDays = undatedLeaveDays + datedLeaveFraction.values().stream().mapToDouble(Double::doubleValue).sum();
-      double overtimeHours = jdbc.queryForObject("SELECT COALESCE(SUM(planned_hours),0) FROM overtime_entry WHERE sprint_id=? AND member_id=? AND include_in_capacity=true",
-          Double.class, sprintId, memberId);
+      double overtimeHours = RequestMemo.active()
+          ? RequestMemo.<Map<String, Double>>get("ot:all", () -> { var sums = new HashMap<String, Double>(); jdbc.query("SELECT sprint_id,member_id,SUM(planned_hours) FROM overtime_entry WHERE include_in_capacity=true GROUP BY sprint_id,member_id", rs -> { sums.put(rs.getString(1) + "|" + rs.getString(2), rs.getDouble(3)); }); return sums; }).getOrDefault(sprintId + "|" + memberId, 0d)
+          : jdbc.queryForObject("SELECT COALESCE(SUM(planned_hours),0) FROM overtime_entry WHERE sprint_id=? AND member_id=? AND include_in_capacity=true", Double.class, sprintId, memberId);
       double nominalDays = Math.max(0, weekdays.size() - offDays.size());
       double allocatedDays = allocations.containsKey(memberId) ? Math.min(nominalDays, allocations.get(memberId))
           : "completed".equals(sprint.get("status")) || !isSupport(member) ? nominalDays : 0;

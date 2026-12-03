@@ -62,7 +62,9 @@ public class ParticipationService {
   }
  }
  public List<LocalDate> days(String sprint,String member,LocalDate start,LocalDate end,Map<String,Object> legacy){
-  var rows=RequestMemo.get("pr:"+sprint+":"+member,()->j.queryForList("SELECT days_json FROM sprint_member_presence WHERE sprint_id=? AND member_id=?",String.class,sprint,member));
+  List<String> rows;
+  if(RequestMemo.active()){Map<String,String> all=RequestMemo.get("pr:all",()->{var x=new HashMap<String,String>();j.query("SELECT sprint_id,member_id,days_json FROM sprint_member_presence",rs->{x.put(rs.getString(1)+"|"+rs.getString(2),rs.getString(3));});return x;});var v=all.get(sprint+"|"+member);rows=v==null?List.of():List.of(v);}
+  else rows=j.queryForList("SELECT days_json FROM sprint_member_presence WHERE sprint_id=? AND member_id=?",String.class,sprint,member);
   if(!rows.isEmpty())try{List<LocalDate> result=new ArrayList<>();for(var n:m.readTree(rows.getFirst()))result.add(LocalDate.parse(n.asText()));return result;}catch(Exception e){throw new IllegalStateException(e);}
   // Existing sprints retain the legacy boundaries. New people do not silently enter a captured sprint.
   if(RequestMemo.get("prc:"+sprint,()->j.queryForObject("SELECT COUNT(*) FROM sprint_member_presence WHERE sprint_id=?",Integer.class,sprint))>0)return List.of();
