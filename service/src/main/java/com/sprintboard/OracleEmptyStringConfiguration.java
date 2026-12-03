@@ -62,9 +62,11 @@ public class OracleEmptyStringConfiguration {
           && (method.getName().equals("prepareStatement") || method.getName().equals("prepareCall") || method.getName().equals("nativeSQL"))) {
         args[0] = oracleSql(sql);
       }
-      // Oracle only offers READ COMMITTED and SERIALIZABLE; the latter gives the repeatable snapshot those transactions ask for.
-      if (method.getName().equals("setTransactionIsolation") && args[0] instanceof Integer level && level == Connection.TRANSACTION_REPEATABLE_READ) {
-        args[0] = Connection.TRANSACTION_SERIALIZABLE;
+      // Oracle only offers READ COMMITTED and SERIALIZABLE. Read-only transactions get the snapshot they ask for; writers keep
+      // READ COMMITTED because SERIALIZABLE fails with ORA-08177 on big inserts, and they already serialize through FOR UPDATE locks.
+      if (method.getName().equals("setTransactionIsolation") && args[0] instanceof Integer level
+          && (level == Connection.TRANSACTION_REPEATABLE_READ || level == Connection.TRANSACTION_SERIALIZABLE)) {
+        args[0] = c.isReadOnly() ? Connection.TRANSACTION_SERIALIZABLE : Connection.TRANSACTION_READ_COMMITTED;
       }
     });
   }
@@ -108,7 +110,7 @@ public class OracleEmptyStringConfiguration {
   }
 
   private interface Wrapper { Object apply(Method method, Object[] args, Object result); }
-  private interface Before { void accept(Method method, Object[] args); }
+  private interface Before { void accept(Method method, Object[] args) throws SQLException; }
 
   private static Object statements(Method method, Object[] args, Object result) {
     if (result instanceof CallableStatement s) return proxy(CallableStatement.class, s, OracleEmptyStringConfiguration::resultSets);
