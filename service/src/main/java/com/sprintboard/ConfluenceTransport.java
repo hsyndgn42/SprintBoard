@@ -45,7 +45,8 @@ public class ConfluenceTransport {
   var uri=endpoint(baseUrl,path,query);
   if(token.isBlank())throw new Rejected("Confluence kişisel erişim tokenı girilmemiş.");
   try{
-   var builder=HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(30)).header("Authorization","Bearer "+token).header("Accept","application/json");
+   // Saving a large sprint page can take Confluence well over 30 seconds.
+   var builder=HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(90)).header("Authorization","Bearer "+token).header("Accept","application/json");
    if(body==null)builder.method(method,HttpRequest.BodyPublishers.noBody());
    else builder.header("Content-Type","application/json").method(method,HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body),StandardCharsets.UTF_8));
    var request=builder.build();
@@ -65,7 +66,7 @@ public class ConfluenceTransport {
    }
   }catch(InterruptedException e){Thread.currentThread().interrupt();throw new IllegalStateException("Confluence bağlantısı durduruldu.");}
   catch(IllegalStateException|IllegalArgumentException e){throw e;}
-  catch(Exception e){throw new IllegalStateException(reason(uri,e));}
+  catch(Exception e){org.slf4j.LoggerFactory.getLogger(ConfluenceTransport.class).warn("Confluence {} {} failed: {}",method,path,e.toString());throw new IllegalStateException(reason(uri,e));}
  }
 
  private static long retryAfter(HttpResponse<?> response){
@@ -81,6 +82,7 @@ public class ConfluenceTransport {
   if(e instanceof UnknownHostException)return "Confluence adresi çözülemedi: "+host+". Sunucu adını kontrol edin.";
   if(e instanceof javax.net.ssl.SSLException)return "Confluence sertifikasına güvenilmedi: "+host+". Kurumsal kök sertifikanın yüklü olduğunu kontrol edin.";
   if(e instanceof java.net.ConnectException)return "Confluence sunucusuna ulaşılamadı: "+host+". Ağ erişimini ve portu kontrol edin.";
+  if(e instanceof java.net.http.HttpConnectTimeoutException)return "Confluence sunucusuna bağlantı kurulamadı (zaman aşımı): "+host+". Bu ortamdan sunucuya ağ erişimi olduğunu kontrol edin.";
   if(e instanceof java.net.http.HttpTimeoutException)return "Confluence zamanında yanıt vermedi: "+host+".";
   return "Confluence'a bağlanılamadı: "+host+". Ağ erişimini, sunucu adresini ve sertifika güvenini kontrol edin.";
  }

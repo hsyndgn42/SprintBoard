@@ -75,6 +75,7 @@ public class OracleEmptyStringConfiguration {
   private static void counted(String sql) {
     QUERY_COUNT.get()[0]++;
     QUERY_TEXT.get().merge(sql.length() > 140 ? sql.substring(0, 140) : sql, 1, Integer::sum);
+    TableVersions.read(sql);
   }
 
   /** Logs how many statements each request sent: every one is a network round trip to the remote database. */
@@ -130,7 +131,17 @@ public class OracleEmptyStringConfiguration {
   }
 
   private static Connection connection(Connection c) {
-    return proxy(Connection.class, c, OracleEmptyStringConfiguration::statements, (method, args) -> {
+    // Tables written in the open transaction: they change again for readers once it commits or rolls back.
+    Set<String> pending = new java.util.HashSet<>();
+    Wrapper afterCall = (method, args, result) -> {
+      String name = method.getName();
+      if (name.equals("commit") || name.equals("rollback") || name.equals("close")) {
+        TableVersions.changed(pending);
+        pending.clear();
+      }
+      return statements(method, args, result, pending);
+    };
+    return proxy(Connection.class, c, afterCall, (method, args) -> {
       if (args != null && args.length > 0 && args[0] instanceof String sql
           && (method.getName().equals("prepareStatement") || method.getName().equals("prepareCall") || method.getName().equals("nativeSQL"))) {
         args[0] = oracleSql(sql);
@@ -186,16 +197,31 @@ public class OracleEmptyStringConfiguration {
   private interface Wrapper { Object apply(Method method, Object[] args, Object result); }
   private interface Before { void accept(Method method, Object[] args) throws SQLException; }
 
-  private static Object statements(Method method, Object[] args, Object result) {
-    if (result instanceof CallableStatement s) return proxy(CallableStatement.class, s, OracleEmptyStringConfiguration::resultSets, (m, a) -> {}, "Statement");
-    if (result instanceof PreparedStatement s) return proxy(PreparedStatement.class, s, OracleEmptyStringConfiguration::resultSets, (m, a) -> {}, "Statement");
-    if (result instanceof Statement s) return proxy(Statement.class, s, OracleEmptyStringConfiguration::resultSets, (m, a) -> {
+  private static Object statements(Method method, Object[] args, Object result, Set<String> pending) {
+    String prepared = args != null && args.length > 0 && args[0] instanceof String sql ? sql : null;
+    if (result instanceof CallableStatement s) return proxy(CallableStatement.class, s, tracked(prepared, pending), (m, a) -> {}, "Statement");
+    if (result instanceof PreparedStatement s) return proxy(PreparedStatement.class, s, tracked(prepared, pending), (m, a) -> {}, "Statement");
+    if (result instanceof Statement s) return proxy(Statement.class, s, tracked(null, pending), (m, a) -> {
       if (a != null && a.length > 0 && a[0] instanceof String sql && m.getName().startsWith("execute")) {
         a[0] = oracleSql(sql);
         counted(sql);
       }
     }, "Statement");
     return result;
+  }
+
+  /** Marks written tables as changed once a statement has run, and again when its transaction ends. */
+  private static Wrapper tracked(String prepared, Set<String> pending) {
+    return (method, args, result) -> {
+      String name = method.getName();
+      String sql = args != null && args.length > 0 && args[0] instanceof String text ? text : prepared;
+      if (name.equals("addBatch") && sql != null) pending.addAll(TableVersions.written(sql));
+      if (name.startsWith("execute")) {
+        if (sql != null && !name.contains("Batch")) pending.addAll(TableVersions.written(sql));
+        TableVersions.changed(pending);
+      }
+      return resultSets(method, args, result);
+    };
   }
 
   private static Object resultSets(Method method, Object[] args, Object result) {
