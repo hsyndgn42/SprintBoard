@@ -4,9 +4,6 @@
 /backups/
 /exports/
 /tmp/
-/local-archive/
-/releases/
-/runtime/
 *.mv.db
 *.trace.db
 *.lock.db
@@ -31,7 +28,7 @@
 /frontend/dist/
 /frontend/coverage/
 /.m2/
-/tools/
+/service/.m2/
 *.class
 *.jar
 *.war

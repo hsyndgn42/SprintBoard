@@ -1,6 +1,6 @@
 # SprintBoard kullanıcı kılavuzu
 
-22 Ekim 2026 sürümü. Bu kılavuz ilk ayarlardan sprint kapanışına, şifre değişikliği ve admin kurtarmaya kadar admin ve ekip üyesinin günlük işlemlerini anlatır. Örnek sayılar açıklama içindir; canlı kayıtları değiştirmez.
+Aralık 2026 sürümü. Bu kılavuz kurulumdan ilk ayarlara, roadmap–backlog–sprint akışından Review ve kapanışa, Slack/Jira/Confluence entegrasyonlarından yedekleme ve şifre kurtarmaya kadar admin ve ekip üyesinin tüm işlemlerini anlatır. Derleme, çalıştırma ve yapılandırma ayrıntıları [README](README.md) dosyasındadır. Örnek sayılar açıklama içindir.
 
 ## İçindekiler
 
@@ -20,29 +20,30 @@
 14. [Review ve raporlar](#review-ve-raporlar)
 15. [Sprint kapatma ve tekrar eden işler](#sprint-kapatma-ve-tekrar-eden-isler)
 16. [Slack kullanımı](#slack-kullanimi)
-17. [Yedekleme ve sorun giderme](#yedekleme-ve-sorun-giderme)
-18. [Şifre değiştirme ve admin kurtarma](#sifre-degistirme-ve-admin-kurtarma)
+17. [Jira ve Confluence](#jira-ve-confluence)
+18. [Yedekleme, taşıma ve sorun giderme](#yedekleme-ve-sorun-giderme)
+19. [Şifre değiştirme ve admin kurtarma](#sifre-degistirme-ve-admin-kurtarma)
 
 <a id="ilk-kurulum-ve-ilk-giris"></a>
 ## İlk kurulum ve ilk giriş
 
-### Mevcut sistemi açma veya yeni bilgisayara taşıma
+### Uygulamayı açma
 
-1. Özel hazır Windows x64 paketinde Java dahildir: ZIP’i tamamen çıkarın. Kaynaktan derleme için Java 21, Node.js 20.19+ ve Maven 3.9+ gerekir.
-2. Yeni bilgisayara taşırken uyumlu uygulama paketini ve **tam ZIP yedeğini** kullanın. [README geri yükleme adımlarını](../README.md#tam-yedeği-geri-yükleme) izleyerek DB’yi ve eşleşen Slack anahtarını yerleştirin.
-3. Proje klasöründe `start-sprintboard.cmd` çalıştırın. Varsayılan adres `http://127.0.0.1:4181/`.
-4. Yedekten taşınan sistemde mevcut kullanıcı adı ve parolanızla giriş yapın. İlk admin oluşturma ekranını beklemeyin; hesaplar yedekte bulunur.
-5. Genel bakışta sprintleri, Takım’da kişileri ve Ayarlar’da yedek/Slack durumunu kontrol edin.
+1. Uygulamayı [README derleme adımıyla](README.md#derleme) derleyin (`mvn clean package`).
+2. Proje klasöründe `start-sprintboard.cmd` çalıştırın. Tarayıcı kendiliğinden açılır; varsayılan adres `http://127.0.0.1:4181/`.
+3. Oracle kullanılacaksa önce `SPRINTBOARD_DB_URL`, `SPRINTBOARD_DB_USER` ve `SPRINTBOARD_DB_PASSWORD` ortam değişkenlerini tanımlayın; ayrıntı [README → Oracle 19c](README.md#oracle-19c) bölümündedir.
+4. Mevcut veriyle açılan sistemde kendi kullanıcı adı ve parolanızla giriş yapın.
+5. Genel bakışta sprintleri, Takım’da kişileri, Ayarlar’da yedek ve entegrasyon durumunu kontrol edin.
 
-### GitHub kaynaklarından boş kurulum
+Uygulamayı kapatmak için başlatıcı penceresinde `Ctrl+C` kullanın. Aynı veritabanına bağlı ikinci bir uygulama örneği açmayın.
 
-1. `master` kaynaklarını indirin ve [README derleme adımlarını](../README.md#kaynaktan-derleme) izleyin.
-2. Windows’ta `first-install.cmd` çalıştırıp `EVET` yazın. Bu işlem yalnız DB yoksa yeni boş çalışma alanı oluşturur; mevcut DB’yi sıfırlamaz.
-3. Tarayıcıda ilk admin hesabını oluşturun. Takım, roadmap, backlog ve sprintler boş başlar. BAU şablonları ve iş türleri hazır gelir.
-4. Aşağıdaki ilk ayarları tamamlayın. Slack kullanacaksanız kendi çalışma alanınızı, kanalları ve tokenları girin.
-5. Sonraki açılışlarda `start-sprintboard.cmd` kullanın.
+### Boş kurulum
 
-Özel hazır paket güncel verileri ve hesapları içerir; ilk kurulum yapmayın, doğrudan normal başlatıcıyı kullanın. Aynı Slack uygulamasına bağlı eski servisi önce durdurun. Paketi GitHub’a yüklemeyin; kopyalar arasında sonradan yapılan değişiklikler otomatik taşınmaz.
+1. **H2:** `start-sprintboard.cmd ilk-kurulum` çalıştırıp `EVET` yazın. Bu işlem yalnız veritabanı dosyası yoksa boş çalışma alanı oluşturur; mevcut veritabanını sıfırlamaz.
+2. **Oracle:** Ortam değişkenlerini tanımlayıp `start-sprintboard.cmd` çalıştırın. Tablolar boş şemada ilk açılışta otomatik oluşturulur.
+3. Tarayıcıda ilk admin hesabını oluşturun. Takım, roadmap, backlog ve sprintler boş başlar; BAU şablonları ve iş türleri hazır gelir.
+4. Eski verileri taşıyacaksanız şimdi [JSON ile geri yükleme](#json-ile-tasima) adımlarını uygulayın, sonra aşağıdaki ilk ayarları kontrol edin.
+5. Taşıma yapmıyorsanız aşağıdaki ilk ayarları sırayla tamamlayın.
 
 ### İlk admin hesabı
 
@@ -87,9 +88,9 @@ Otomatik kişi eforu çekirdek ekip içindir; Support ve Architecture üyelerine
 
 **Ayarlar → İş türleri** altında ihtiyaç duyulan alt kırılımları yönetin. DEV, DESIGN, ANALYZE, TEST, DEFECT ve BAU kategorilerini; TEST için fonksiyonel/E2E/regresyon/performance, DEFECT için TEST DEFECT/PROD DEFECT ayrımlarını kullanın.
 
-### 6 Slack ve yedekleme
+### 6 Entegrasyonlar ve yedekleme
 
-Slack isteğe bağlıdır; [Slack bölümündeki](#slack-kullanimi) ayarları tamamlayın. **Ayarlar → Yedekleme ve veri güvenliği → Şimdi yedek al** ile ilk ayarlarınızdan sonra tam yedek oluşturun. Sonucun başarılı olduğunu ve sonraki otomatik zamanı kontrol edin.
+Slack, Jira ve Confluence isteğe bağlıdır; [Slack](#slack-kullanimi) ve [Jira ve Confluence](#jira-ve-confluence) bölümlerindeki ayarları tamamlayın. H2 kullanıyorsanız ilk ayarlarınızdan sonra **Ayarlar → Yedekleme ve geri yükleme** bölümünde son yedeğin başarılı olduğunu ve sonraki otomatik zamanı kontrol edin. Oracle kullanıyorsanız **JSON yedeği indir** ile bir kopya alın; veritabanı yedeği Oracle tarafında alınır.
 
 <a id="roller-ve-temel-kavramlar"></a>
 ## Roller ve temel kavramlar
@@ -402,11 +403,15 @@ Eski Done sonucu ve geçmiş sprint korunur; eski işi tekrar Yapılacak yapmay�
 
 ### İlk bağlantı
 
-1. Slack uygulamasında Socket Mode’u etkinleştirin. App token bağlantı iznine, bot da kullanılacak kanalların mesaj olayları ve gerekli okuma/yazma izinlerine sahip olmalıdır.
-2. Açık kanal mesajları için `message.channels` / `channels:history`; ad soyad çözümü için `users:read`; mesaj için `chat:write`, Review HTML yüklemesi için `files:write`, alındı tiki için `reactions:write` izinlerini kontrol edin. Özel kanal kullanılacaksa özel kanal olay/erişim izinlerini de ayrıca yapılandırın.
-3. İzin değişikliğinden sonra uygulamayı çalışma alanına yeniden kurun; botu defect, mesai, backlog ve sprint durum kanallarına ekleyin.
-4. **Ayarlar → Slack entegrasyonu** içinde çalışma alanı kimliği, defect, mesai ve backlog kanal kimlikleri ile tokenları girin. Backlog kanalını boş bırakırsanız bu kanal dinlenmez; üç giriş kanalı birbirinden farklı olmalıdır.
-5. **Kaydet ve dinle** seçin ve durumun **Bağlı** olduğunu kontrol edin. Tokenlar şifreli saklanır; sonraki kayıtlarda alanları boş bırakmak mevcut tokenı silmez.
+1. Tarayıcıda **https://api.slack.com/apps** adresini açın ve SprintBoard için kullanılan Slack uygulamasını seçin. Listede göremiyorsanız uygulamanın yöneticisinden yetki veya token isteyin.
+   - **Bot token (`xoxb-…`):** sol menüde **OAuth & Permissions → Bot User OAuth Token**.
+   - **App token (`xapp-…`):** **Settings → Basic Information → App-Level Tokens**. Yoksa **Generate Token and Scopes** ile `connections:write` kapsamlı bir token üretin.
+   - **Çalışma alanı kimliği (T…)** ve **kanal kimlikleri (C…):** Slack’te kanal adına tıklayınca açılan pencerenin en altından kopyalanır.
+2. Slack uygulamasında **Settings → Socket Mode**’u etkinleştirin. App token bağlantı iznine, bot da kullanılacak kanalların mesaj olayları ve gerekli okuma/yazma izinlerine sahip olmalıdır.
+3. Açık kanal mesajları için `message.channels` / `channels:history`; ad soyad çözümü için `users:read`; mesaj için `chat:write`, Review HTML yüklemesi için `files:write`, alındı tiki için `reactions:write` izinlerini kontrol edin. Özel kanal kullanılacaksa özel kanal olay/erişim izinlerini de ayrıca yapılandırın.
+4. İzin değişikliğinden sonra uygulamayı çalışma alanına yeniden kurun; botu defect, mesai, backlog ve sprint durum kanallarına ekleyin.
+5. **Ayarlar → Slack entegrasyonu** içinde çalışma alanı kimliği, defect, mesai ve backlog kanal kimlikleri ile tokenları girin. Backlog kanalını boş bırakırsanız bu kanal dinlenmez; üç giriş kanalı birbirinden farklı olmalıdır.
+6. **Kaydet ve dinle** seçin ve durumun **Bağlı** olduğunu kontrol edin. “Slack token geçersiz veya iptal edilmiş” uyarısında ilgili tokenı yeniden üretip girin. Tokenlar şifreli saklanır; sonraki kayıtlarda alanları boş bırakmak mevcut tokenı silmez.
 
 Tokenı belgeye, Git’e veya mesaja yapıştırmayın. Sunucunun Slack’e dış ağ bağlantısı açık olmalıdır. Socket Mode kullanımı uygulamanın ağa güvenli yayımlandığı anlamına gelmez.
 
@@ -486,12 +491,76 @@ Geçerli defect, mesai ve backlog mesajı onay kuyruğuna kaydedildikten sonra b
 
 Admin, sprintin **Review → Slack’e gönder** düğmesiyle istediği zaman seçili sprintin o anki özetini ve Review HTML’ini gönderebilir. Göndermeden önce kanalı ve kişisel mesai/izin bilgilerinin paylaşılacağını kontrol edin. Gönderilmiş dosya sonraki değişikliklerle yenilenmez; yeni paylaşım gerekir.
 
+<a id="jira-ve-confluence"></a>
+## Jira ve Confluence
+
+Her iki entegrasyon da admin tarafından **Ayarlar → Entegrasyonlar** altından yönetilir. Tokenlar şifreli saklanır ve ekrana geri getirilmez; alanı boş bırakarak kaydetmek kayıtlı tokenı korur. **Tokenı sil** entegrasyonu kapatır; Jira’da veya wikide açılmış kayıtlar silinmez.
+
+### Jira bağlantısı
+
+1. Jira’da profil menüsündeki **Personal Access Tokens** bölümünden bir kişisel erişim tokenı oluşturun.
+2. **Ayarlar → Entegrasyonlar → Jira bağlantısı** içinde Jira adresini (`https://…`), proje anahtarını, isteğe bağlı board kimliğini ve tokenı girin.
+3. **Bağlantıyı test et** ile bağlanan kullanıcıyı, projeyi ve alt görev tiplerini kontrol edin. Test sonucunda listelenen alt görev tiplerinin id’lerini ve zorunlu alanları **Alan varsayılanları** JSON’undaki `subtaskTypeByCategory` ve `subtaskExtraFields` eşlemelerine yazın.
+4. **Defect JQL sorgusu** Jira’dan gelecek defect kayıtlarını belirler. Sorgu sizin tokenınızla çalışır; göremediğiniz kayıt gelmez.
+5. **Jira entegrasyonunu etkinleştir** seçip **Kaydet**.
+
+Etkinleştirildikten sonra:
+
+- Backlog işleri için Jira PBI kaydı açılır; işin Jira anahtarı Backlog listesinde görünür. Açılamayan kayıtlar için satırdaki yeniden deneme düğmesini kullanın.
+- Sprint sayfasında **Jira’da açık sprinti bağla** ile sprint Jira sprintine bağlanır; sprint görevleri Jira’da alt görev olarak açılır ve durumlar eşitlenir.
+- Jira saniyede tek istek kabul ettiği için gönderimler sıraya alınır; sonuç birkaç saniye sonra görünür.
+
+### Confluence (wiki) bağlantısı
+
+1. Confluence’ta profil menüsündeki **Personal Access Tokens** bölümünden bir token oluşturun.
+2. **Ayarlar → Entegrasyonlar → Confluence → Wiki yayınlama** içinde Confluence adresini, alan (space) anahtarını ve tokenı girin.
+3. **Sprint planları · Üst sayfa ID:** her sprintin plan sayfası bu sayfanın altında açılır.
+4. **Backlog · Sayfa ID:** Backlog için ayrı bir wiki sayfası açıp adresindeki `pageId` değerini girin. Bu sayfa sprint üst sayfasıyla aynı olamaz.
+5. **Bağlantıyı dene**, ardından **Entegrasyonu aç** seçip **Kaydet**.
+
+Sprint planını yayınlamak için sprint detayında **Wikiye gönder** düğmesine basın. İlk gönderimde üst sayfanın altında sprint adıyla bir sayfa oluşturulur; sonraki gönderimler aynı sayfayı günceller. Sistem taşındıktan veya JSON ile geri yüklendikten sonra uygulama, sprint üst sayfasının altındaki aynı başlıklı sayfayı bulup günceller. Aynı başlıklı sayfa başka bir yerdeyse gönderim durur; o sayfayı taşıyın veya yeniden adlandırın. Backlog yayını için [Backlog yönetimi](#backlog-yonetimi) bölümündeki *Backlog’u wikiye gönderme* adımlarına bakın.
+
+**“Confluence istek sınırına ulaşıldı” / “Rate limit exceeded”** uyarısı, Confluence sunucusunun kısa sürede yapılan istekleri sınırladığını gösterir. Birkaç dakika bekleyip **tek sefer** tekrar deneyin; art arda basmak bekleme süresini uzatır.
+
 <a id="yedekleme-ve-sorun-giderme"></a>
-## Yedekleme ve sorun giderme
+## Yedekleme, taşıma ve sorun giderme
 
-**Ayarlar → Yedekleme ve veri güvenliği → Şimdi yedek al** manuel tam yedek oluşturur. Son deneme/başarı ve sonraki otomatik zamanı aynı bölümden kontrol edin. Otomatik tam yedekler 00:00, 08:00 ve 16:00’da alınır; başarılı yeni yedekten sonra 10 günden eskiler temizlenir. Servis kapalıysa o saatte yedek alınamaz.
+**Ayarlar → Yedekleme ve geri yükleme → Şimdi yedek al** manuel tam yedek oluşturur. Son deneme/başarı ve sonraki otomatik zamanı aynı bölümden kontrol edin. Otomatik tam yedekler 00:00, 08:00 ve 16:00’da alınır; başarılı yeni yedekten sonra 10 günden eskiler temizlenir. Servis kapalıysa o saatte yedek alınamaz.
 
-Tam ZIP ile JSON dışa aktarımı aynı değildir. Hesaplar ve entegrasyonlarla birlikte sistem taşıma için tam ZIP kullanın; [geri yükleme adımları README’dedir](../README.md#tam-yedeği-geri-yükleme).
+Oracle kullanan kurulumda tam ZIP ve otomatik yedek yoktur; veritabanı yedeği Oracle tarafında alınır. Ek güvence için düzenli olarak **JSON yedeği indir** kullanın.
+
+### Tam ZIP yedeği geri yükleme (H2)
+
+1. Uygulamayı durdurun; mevcut `service\data\sprintboard.mv.db` dosyasını ve `service\data\*.key` anahtarlarını ayrı güvenli bir konuma kopyalayın.
+2. Tam ZIP’i ayrı geçici bir klasöre açın. İçindeki `database.zip` arşivinden `.mv.db` dosyasını çıkarın.
+3. Veritabanını `service\data\sprintboard.mv.db` yoluna, paketteki `slack-token.key` dosyasını `service\data\` altına yerleştirin.
+4. `start-sprintboard.cmd` ile başlatın. Farklı konum gerekiyorsa `SPRINTBOARD_DB_PATH` değişkenini uzantısız yol olarak ayarlayın.
+5. Sprintleri, fotoğrafları, izin/mesai toplamlarını, hesapları ve Slack bağlantısını kontrol edin.
+
+Tam ZIP, ekrandaki JSON geri yükleme alanına verilmez.
+
+<a id="json-ile-tasima"></a>
+### JSON ile geri yükleme ve başka kuruluma taşıma
+
+JSON yedeği sprint, backlog, roadmap, takım, izin, mesai, Review, retro, takvim, kapasite ve ürün ayarlarını taşır. H2’den Oracle’a geçişte de bu yöntem kullanılır.
+
+1. Kaynak sistemde **Ayarlar → Yedekleme ve geri yükleme → JSON yedeği indir** seçin.
+2. Hedef sistemde admin olarak giriş yapıp **Yedekten geri yükle** ile dosyayı seçin. Önizlemede mevcut ve yedekteki kayıt sayılarını karşılaştırın.
+3. `GERİ YÜKLE` yazıp **Yedeği uygula** deyin. Birleştirme yapılmaz; hedefteki ürün verisi yedekle değiştirilir. Uygulamadan önce mevcut verinin güvenlik kopyası sunucunun `backups` klasörüne yazılır.
+4. “Mevcut veri önizlemeden sonra değişti” uyarısı gelirse dosyayı yeniden seçip önizlemeyi yenileyin.
+
+JSON yedeği aşağıdakileri **taşımaz**; geri yüklemeden sonra hedef sistemde yeniden yapın:
+
+| Taşınmayan | Yapılacak |
+| --- | --- |
+| Giriş hesapları ve parolalar | **Ayarlar → Kullanıcılar ve erişim** altında hesapları açın. |
+| Hesap–üye eşleştirmeleri | Geri yükleme bağlantıları kaldırır; her hesabı yeniden ilgili takım üyesine bağlayın. |
+| Slack, Jira, Confluence ayarları ve tokenları | Entegrasyon ayarlarını yeniden girin ([Slack](#slack-kullanimi), [Jira ve Confluence](#jira-ve-confluence)). |
+| Slack onay kuyrukları ve tarama geçmişi | Yeni kurulum son 7 günün kanal mesajlarını yeniden tarar. Eski sistemde zaten işlenmiş mesajlar kuyruğa yeniden düşebilir; bunları **Reddet** ile kapatın. |
+| Wiki sayfa bağlantıları | İlk **Wikiye gönder**de mevcut sayfa başlığından bulunur (bkz. [Jira ve Confluence](#jira-ve-confluence)). |
+| Denetim günlüğü | Hedef sistemin kendi günlüğü korunur. |
+
+Taşımadan sonra eski sistemi kapatın. Aynı Slack uygulamasını dinleyen iki kurulum mesajları paylaşır ve çift bildirim gönderebilir.
 
 | Durum | Kontrol |
 | --- | --- |
@@ -507,6 +576,8 @@ Kayıt sayısı arttığında sayfalama ve filtreleri kullanın. Ekranda yalnız
 
 <a id="sifre-degistirme-ve-admin-kurtarma"></a>
 ## Şifre değiştirme ve admin kurtarma
+
+Not: Aşağıdaki yerel kurtarma aracı yalnız H2 dosya veritabanında çalışır. Oracle kullanan kurulumda başka bir ADMIN hesabı şifreyi sıfırlayabilir; tek admin hesabı kilitlendiyse veritabanı yöneticisiyle birlikte çalışın.
 
 ### Oturum açıkken kendi şifrenizi değiştirme
 

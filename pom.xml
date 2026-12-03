@@ -64,10 +64,6 @@
   </build>
   <profiles>
     <profile>
-      <id>windows-installer</id>
-      <build><directory>${project.basedir}/target/windows-installer</directory></build>
-    </profile>
-    <profile>
       <id>historical-tests</id>
       <properties><test.excludedGroups>none</test.excludedGroups></properties>
       <build>
