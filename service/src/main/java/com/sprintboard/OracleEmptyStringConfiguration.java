@@ -54,6 +54,23 @@ public class OracleEmptyStringConfiguration {
 
   static final ThreadLocal<int[]> QUERY_COUNT = ThreadLocal.withInitial(() -> new int[1]);
   static final ThreadLocal<java.util.Map<String, Integer>> QUERY_TEXT = ThreadLocal.withInitial(java.util.HashMap::new);
+  /** Time spent inside JDBC calls and the calls slow enough to be a network round trip, so slow pages show whether the database link or the CPU is the bottleneck. */
+  static final ThreadLocal<long[]> JDBC_NANOS = ThreadLocal.withInitial(() -> new long[1]);
+  static final ThreadLocal<java.util.Map<String, Integer>> ROUND_TRIPS = ThreadLocal.withInitial(java.util.HashMap::new);
+  private static final long ROUND_TRIP_NANOS = 3_000_000;
+
+  private static Object timed(String type, Method method, Object target, Object[] args) throws Throwable {
+    long started = System.nanoTime();
+    try {
+      return method.invoke(target, args);
+    } catch (InvocationTargetException e) {
+      throw e.getCause();
+    } finally {
+      long spent = System.nanoTime() - started;
+      JDBC_NANOS.get()[0] += spent;
+      if (spent >= ROUND_TRIP_NANOS) ROUND_TRIPS.get().merge(type + "." + method.getName(), 1, Integer::sum);
+    }
+  }
 
   private static void counted(String sql) {
     QUERY_COUNT.get()[0]++;
@@ -69,13 +86,16 @@ public class OracleEmptyStringConfiguration {
           throws jakarta.servlet.ServletException, java.io.IOException {
         QUERY_COUNT.get()[0] = 0;
         QUERY_TEXT.get().clear();
+        JDBC_NANOS.get()[0] = 0;
+        ROUND_TRIPS.get().clear();
         long started = System.nanoTime();
         try {
           chain.doFilter(request, response);
         } finally {
           long ms = (System.nanoTime() - started) / 1_000_000;
           if (request.getRequestURI().startsWith("/api/") && (ms > 500 || QUERY_COUNT.get()[0] > 30))
-            org.slf4j.LoggerFactory.getLogger("sprintboard.timing").warn("{} {} took {} ms with {} statements", request.getMethod(), request.getRequestURI(), ms, QUERY_COUNT.get()[0]);
+            org.slf4j.LoggerFactory.getLogger("sprintboard.timing").warn("{} {} took {} ms with {} statements; {} ms in JDBC; slow JDBC calls {}", request.getMethod(), request.getRequestURI(), ms, QUERY_COUNT.get()[0],
+                JDBC_NANOS.get()[0] / 1_000_000, ROUND_TRIPS.get());
           if (request.getRequestURI().startsWith("/api/") && QUERY_COUNT.get()[0] > 100)
             QUERY_TEXT.get().entrySet().stream().sorted(java.util.Map.Entry.<String, Integer>comparingByValue().reversed()).limit(8)
                 .forEach(e -> org.slf4j.LoggerFactory.getLogger("sprintboard.timing").warn("  {}x {}", e.getValue(), e.getKey().replace('\n', ' ')));
@@ -85,8 +105,28 @@ public class OracleEmptyStringConfiguration {
     return new org.springframework.boot.web.servlet.FilterRegistrationBean<>(filter);
   }
 
+  /** Logs the database round-trip time at startup; page speed on Oracle is dominated by it. */
+  @Bean
+  org.springframework.boot.ApplicationRunner databaseLatencyProbe(DataSource dataSource) {
+    return args -> {
+      try (Connection c = dataSource.getConnection(); Statement s = c.createStatement()) {
+        long best = Long.MAX_VALUE, total = 0;
+        for (int i = 0; i < 10; i++) {
+          long started = System.nanoTime();
+          try (ResultSet rs = s.executeQuery("SELECT 1 FROM DUAL")) { rs.next(); }
+          long spent = System.nanoTime() - started;
+          best = Math.min(best, spent);
+          total += spent;
+        }
+        org.slf4j.LoggerFactory.getLogger("sprintboard.timing").info("Database round trip: best {} ms, average {} ms", best / 1_000_000, total / 10 / 1_000_000);
+      } catch (SQLException e) {
+        org.slf4j.LoggerFactory.getLogger("sprintboard.timing").warn("Database round trip probe failed: {}", e.getMessage());
+      }
+    };
+  }
+
   static DataSource wrap(DataSource source) {
-    return proxy(DataSource.class, source, (method, args, result) -> result instanceof Connection c ? connection(c) : result);
+    return proxy(DataSource.class, source, (method, args, result) -> result instanceof Connection c ? connection(c) : result, (method, args) -> {}, "DataSource");
   }
 
   private static Connection connection(Connection c) {
@@ -102,7 +142,7 @@ public class OracleEmptyStringConfiguration {
           && (level == Connection.TRANSACTION_REPEATABLE_READ || level == Connection.TRANSACTION_SERIALIZABLE)) {
         args[0] = c.isReadOnly() ? Connection.TRANSACTION_SERIALIZABLE : Connection.TRANSACTION_READ_COMMITTED;
       }
-    });
+    }, "Connection");
   }
 
   /**
@@ -147,14 +187,14 @@ public class OracleEmptyStringConfiguration {
   private interface Before { void accept(Method method, Object[] args) throws SQLException; }
 
   private static Object statements(Method method, Object[] args, Object result) {
-    if (result instanceof CallableStatement s) return proxy(CallableStatement.class, s, OracleEmptyStringConfiguration::resultSets);
-    if (result instanceof PreparedStatement s) return proxy(PreparedStatement.class, s, OracleEmptyStringConfiguration::resultSets);
+    if (result instanceof CallableStatement s) return proxy(CallableStatement.class, s, OracleEmptyStringConfiguration::resultSets, (m, a) -> {}, "Statement");
+    if (result instanceof PreparedStatement s) return proxy(PreparedStatement.class, s, OracleEmptyStringConfiguration::resultSets, (m, a) -> {}, "Statement");
     if (result instanceof Statement s) return proxy(Statement.class, s, OracleEmptyStringConfiguration::resultSets, (m, a) -> {
       if (a != null && a.length > 0 && a[0] instanceof String sql && m.getName().startsWith("execute")) {
         a[0] = oracleSql(sql);
         counted(sql);
       }
-    });
+    }, "Statement");
     return result;
   }
 
@@ -162,19 +202,11 @@ public class OracleEmptyStringConfiguration {
     return result instanceof ResultSet rs ? new TextResultSet(rs).proxy() : result;
   }
 
-  private static <T> T proxy(Class<T> type, T target, Wrapper wrapper) {
-    return proxy(type, target, wrapper, (method, args) -> {});
-  }
-
   @SuppressWarnings("unchecked")
-  private static <T> T proxy(Class<T> type, T target, Wrapper wrapper, Before before) {
+  private static <T> T proxy(Class<T> type, T target, Wrapper wrapper, Before before, String label) {
     InvocationHandler handler = (self, method, args) -> {
-      try {
-        before.accept(method, args);
-        return wrapper.apply(method, args, method.invoke(target, args));
-      } catch (InvocationTargetException e) {
-        throw e.getCause();
-      }
+      before.accept(method, args);
+      return wrapper.apply(method, args, timed(label, method, target, args));
     };
     return (T) Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, handler);
   }
@@ -191,12 +223,7 @@ public class OracleEmptyStringConfiguration {
 
     ResultSet proxy() {
       return (ResultSet) Proxy.newProxyInstance(ResultSet.class.getClassLoader(), new Class<?>[] {ResultSet.class}, (self, method, args) -> {
-        Object value;
-        try {
-          value = method.invoke(rs, args);
-        } catch (InvocationTargetException e) {
-          throw e.getCause();
-        }
+        Object value = timed("ResultSet", method, rs, args);
         if (method.getName().equals("getMetaData") && value instanceof ResultSetMetaData meta) return dateMetaData(meta);
         boolean single = args != null && args.length == 1;
         boolean read = (method.getName().equals("getString") || method.getName().equals("getObject")) && single;
