@@ -11,5 +11,5 @@ data:
   SERVER_SERVLET_SESSION_COOKIE_SECURE: "true"
   SPRINTBOARD_CA_BUNDLE: /etc/sprintboard/ca/ca-bundle.crt
   # Slack is reached through the corporate proxy; internal hosts (Confluence, Jira, Oracle) are not.
-  # HTTPS_PROXY: http://PROXY_HOST:PORT
+  HTTPS_PROXY: http://10.86.75.80:8080
   NO_PROXY: .vodafone.local,.svc,.cluster.local,localhost,127.0.0.1
