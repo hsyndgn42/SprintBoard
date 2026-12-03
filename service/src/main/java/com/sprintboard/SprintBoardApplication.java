@@ -10,6 +10,7 @@ public class SprintBoardApplication {
       System.exit(LocalAdminRecovery.run(args));
       return;
     }
+    ProxyEnvironment.apply();
     SpringApplication.run(SprintBoardApplication.class, args);
   }
 }

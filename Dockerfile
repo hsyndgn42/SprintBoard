@@ -40,6 +40,7 @@ USER 185
 WORKDIR /data
 ENV SPRINTBOARD_BIND_ADDRESS=0.0.0.0 \
     SPRINTBOARD_PORT=4181 \
-    TZ=Europe/Istanbul
+    TZ=Europe/Istanbul \
+    LANG=C.UTF-8
 EXPOSE 4181
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-Duser.timezone=Europe/Istanbul", "-jar", "/deployments/sprintboard.jar"]
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-Duser.timezone=Europe/Istanbul", "-jar", "/deployments/sprintboard.jar"]
