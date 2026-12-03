@@ -10,7 +10,8 @@ ARG NPM_REGISTRY=""
 USER root
 WORKDIR /src
 COPY frontend/package.json frontend/package-lock.json frontend/
-RUN cd frontend && if [ -n "$NPM_REGISTRY" ]; then npm config set registry "$NPM_REGISTRY"; fi \
+RUN echo "npm registry: $(npm config get registry), proxy: ${HTTPS_PROXY:-${https_proxy:-none}}" \
+ && cd frontend && if [ -n "$NPM_REGISTRY" ]; then npm config set registry "$NPM_REGISTRY"; fi \
  && npm ci --no-audit --no-fund
 COPY frontend/ frontend/
 ENV NG_CLI_ANALYTICS=false
@@ -20,14 +21,15 @@ FROM registry.access.redhat.com/ubi9/openjdk-21 AS build
 ARG MAVEN_MIRROR_URL=""
 USER root
 WORKDIR /src
-RUN if [ -n "$MAVEN_MIRROR_URL" ]; then mkdir -p /root/.m2 && printf '<settings><mirrors><mirror><id>internal</id><mirrorOf>*</mirrorOf><url>%s</url></mirror></mirrors></settings>' "$MAVEN_MIRROR_URL" > /root/.m2/settings.xml; fi
+COPY deploy/docker/maven-settings.sh /tmp/maven-settings.sh
+RUN sh /tmp/maven-settings.sh /tmp/maven-settings.xml
 COPY pom.xml ./
 COPY .mvn/ .mvn/
-RUN mvn -B -q dependency:go-offline -Dexec.skip=true || true
+RUN mvn -B -q -s /tmp/maven-settings.xml dependency:go-offline -Dexec.skip=true || true
 COPY service/ service/
 COPY --from=ui /src/service/src/main/resources/static/ service/src/main/resources/static/
 # The UI was built in the previous stage, so Maven must not run npm again. Tests run in CI/locally.
-RUN mvn -B package -DskipTests -Dexec.skip=true
+RUN mvn -B -s /tmp/maven-settings.xml package -DskipTests -Dexec.skip=true
 
 FROM registry.access.redhat.com/ubi9/openjdk-21-runtime
 COPY --from=build /src/target/sprintboard-service-0.1.0.jar /deployments/sprintboard.jar
