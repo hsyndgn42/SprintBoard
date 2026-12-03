@@ -42,13 +42,28 @@ public class ConfluencePageService {
   if(sprint==null)throw new IllegalArgumentException("Sprint bulunamadı.");
   String token=config.token(),title=title(sprint),body=storage(sprint,workspace.capacity(sprintId),now,jiraBase());
   var existing=db.queryForList("SELECT page_id FROM confluence_page_link WHERE sprint_id=?",sprintId);
-  Published result=existing.isEmpty()
-   ?create(settings,token,title,body)
-   :update(settings,token,existing.getFirst().get("page_id").toString(),title,body);
+  String pageId=existing.isEmpty()?adoptable(settings,token,title):existing.getFirst().get("page_id").toString();
+  Published result=pageId==null?create(settings,token,title,body):update(settings,token,pageId,title,body);
   db.update("DELETE FROM confluence_page_link WHERE sprint_id=?",sprintId);
   db.update("INSERT INTO confluence_page_link(sprint_id,page_id,page_url,page_version,published_at,published_by) VALUES(?,?,?,?,?,?)",
    sprintId,result.pageId(),result.pageUrl(),result.pageVersion(),DateTimeFormatter.ISO_INSTANT.format(now),actor==null?"":actor);
   return result;
+ }
+
+ /** Page links are not part of the data backup, so after a restore or a move to another server
+  *  the sprint page already exists in Confluence while the local link is missing. A page with the
+  *  same title under the configured parent is ours; anything elsewhere is left untouched. */
+ private String adoptable(ConfluenceConfigStore.Config settings,String token,String title){
+  var found=transport.get(settings.baseUrl(),token,"/rest/api/content",Map.of("spaceKey",settings.spaceKey(),"title",title,"type","page","expand","ancestors"));
+  if(found==null)return null;
+  for(var page:found.path("results")){
+   boolean underParent=settings.parentPageId().isBlank();
+   for(var ancestor:page.path("ancestors"))if(settings.parentPageId().equals(ancestor.path("id").asText()))underParent=true;
+   if(!underParent)throw new IllegalArgumentException("Wiki alanında \""+title+"\" başlıklı başka bir sayfa var ve sprint üst sayfasının altında değil. O sayfayı taşıyın veya yeniden adlandırın.");
+   String id=page.path("id").asText("");
+   if(!id.isBlank())return id;
+  }
+  return null;
  }
 
  private Published create(ConfluenceConfigStore.Config settings,String token,String title,String body){

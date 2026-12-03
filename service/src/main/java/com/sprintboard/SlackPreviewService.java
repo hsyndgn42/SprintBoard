@@ -92,7 +92,10 @@ public class SlackPreviewService {
       synchronized(this){if(epoch!=generation||!desired)return;}
       WebSocket ws=transport.open(url,new Listener(epoch));
       synchronized(this){if(epoch!=generation||!desired){ws.abort();return;}socket=ws;connecting=false;lastFrame=System.currentTimeMillis();lastPing=lastFrame;}
-    }catch(Exception e){fail(epoch,e instanceof IllegalStateException?e.getMessage():"Slack bağlantısı kurulamadı.");}
+    }catch(Exception e){
+      // The screen shows a short message; the log keeps the real cause for diagnosis.
+      org.slf4j.LoggerFactory.getLogger(SlackPreviewService.class).warn("Slack connection attempt failed",e);
+      fail(epoch,e instanceof IllegalStateException?e.getMessage():"Slack bağlantısı kurulamadı.");}
   }
   private synchronized void fail(long epoch,String message){
     if(epoch!=generation||!desired||closed)return;
