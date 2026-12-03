@@ -379,6 +379,11 @@ public class BackupService {
       }
     }
   }
+  /** Backups written by H2 ("2026-01-02 10:00:00+03") and by Oracle ("2026-01-02 10:00:00.5 +03:00") both have to load. */
+  private static java.time.OffsetDateTime parseZoned(String text) {
+    String value = text.trim().replaceFirst(" ", "T").replaceAll("\\s+(?=[+-]\\d)", "").replaceFirst("([+-]\\d{2})$", "$1:00");
+    return java.time.OffsetDateTime.parse(value);
+  }
   private void replaceTables(JdbcTemplate db, JsonNode tables) {
     for (String table : TABLES.reversed()) db.update("DELETE FROM " + table);
     for (String table : TABLES) {
