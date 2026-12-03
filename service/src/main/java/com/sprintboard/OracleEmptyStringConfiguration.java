@@ -52,6 +52,29 @@ public class OracleEmptyStringConfiguration {
     };
   }
 
+  static final ThreadLocal<int[]> QUERY_COUNT = ThreadLocal.withInitial(() -> new int[1]);
+
+  /** Logs how many statements each request sent: every one is a network round trip to the remote database. */
+  @Bean
+  org.springframework.boot.web.servlet.FilterRegistrationBean<org.springframework.web.filter.OncePerRequestFilter> queryTimingFilter() {
+    var filter = new org.springframework.web.filter.OncePerRequestFilter() {
+      @Override
+      protected void doFilterInternal(jakarta.servlet.http.HttpServletRequest request, jakarta.servlet.http.HttpServletResponse response, jakarta.servlet.FilterChain chain)
+          throws jakarta.servlet.ServletException, java.io.IOException {
+        QUERY_COUNT.get()[0] = 0;
+        long started = System.nanoTime();
+        try {
+          chain.doFilter(request, response);
+        } finally {
+          long ms = (System.nanoTime() - started) / 1_000_000;
+          if (request.getRequestURI().startsWith("/api/") && (ms > 500 || QUERY_COUNT.get()[0] > 30))
+            org.slf4j.LoggerFactory.getLogger("sprintboard.timing").warn("{} {} took {} ms with {} statements", request.getMethod(), request.getRequestURI(), ms, QUERY_COUNT.get()[0]);
+        }
+      }
+    };
+    return new org.springframework.boot.web.servlet.FilterRegistrationBean<>(filter);
+  }
+
   static DataSource wrap(DataSource source) {
     return proxy(DataSource.class, source, (method, args, result) -> result instanceof Connection c ? connection(c) : result);
   }
@@ -61,6 +84,7 @@ public class OracleEmptyStringConfiguration {
       if (args != null && args.length > 0 && args[0] instanceof String sql
           && (method.getName().equals("prepareStatement") || method.getName().equals("prepareCall") || method.getName().equals("nativeSQL"))) {
         args[0] = oracleSql(sql);
+        QUERY_COUNT.get()[0]++;
       }
       // Oracle only offers READ COMMITTED and SERIALIZABLE. Read-only transactions get the snapshot they ask for; writers keep
       // READ COMMITTED because SERIALIZABLE fails with ORA-08177 on big inserts, and they already serialize through FOR UPDATE locks.
@@ -116,7 +140,10 @@ public class OracleEmptyStringConfiguration {
     if (result instanceof CallableStatement s) return proxy(CallableStatement.class, s, OracleEmptyStringConfiguration::resultSets);
     if (result instanceof PreparedStatement s) return proxy(PreparedStatement.class, s, OracleEmptyStringConfiguration::resultSets);
     if (result instanceof Statement s) return proxy(Statement.class, s, OracleEmptyStringConfiguration::resultSets, (m, a) -> {
-      if (a != null && a.length > 0 && a[0] instanceof String sql && m.getName().startsWith("execute")) a[0] = oracleSql(sql);
+      if (a != null && a.length > 0 && a[0] instanceof String sql && m.getName().startsWith("execute")) {
+        a[0] = oracleSql(sql);
+        QUERY_COUNT.get()[0]++;
+      }
     });
     return result;
   }

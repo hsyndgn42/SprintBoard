@@ -185,7 +185,7 @@ public class JiraSprintService {
     JOIN jira_issue_link l ON l.local_kind='backlog' AND l.local_id=t.backlog_id AND l.state='SENT'
     WHERE t.sprint_id=? AND l.jira_issue_key IS NOT NULL AND LENGTH(l.jira_issue_key)>0
       AND NOT EXISTS (SELECT 1 FROM jira_sprint_issue p WHERE p.sprint_id=t.sprint_id AND p.backlog_id=t.backlog_id)
-    ORDER BY t.id LIMIT """+" "+BATCH,sprintId);
+    ORDER BY t.id FETCH FIRST """+" "+BATCH+" ROWS ONLY",sprintId);
   if(keys.isEmpty()){
    // Nothing is waiting right now, so stop polling this sprint until a PBI shows up.
    db.update("UPDATE sprint SET jira_sprint_retry_at=? WHERE id=?",clock.instant().plusSeconds(60).toString(),sprintId);

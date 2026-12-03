@@ -26,7 +26,7 @@ public class SlackInboxService {
  public Map<String,Object> list(String filter,int page){
   if(!Set.of("WAITING","APPROVED","REJECTED","ALL").contains(filter)||page<0||page>100000)throw new IllegalArgumentException("Geçersiz kuyruk filtresi.");
   String where=switch(filter){case "WAITING"->" WHERE status IN ('PENDING','INVALID')";case "ALL"->"";default->" WHERE status='"+filter+"'";};
-  return Map.of("items",db.query("SELECT * FROM slack_inbox"+where+" ORDER BY received_at DESC,id LIMIT 20 OFFSET ?",(r,n)->row(r),page*20),"total",db.queryForObject("SELECT COUNT(*) FROM slack_inbox"+where,Integer.class),"pending",db.queryForObject("SELECT COUNT(*) FROM slack_inbox WHERE status IN ('PENDING','INVALID')",Integer.class));
+  return Map.of("items",db.query("SELECT * FROM slack_inbox"+where+" ORDER BY received_at DESC,id OFFSET ? ROWS FETCH NEXT 20 ROWS ONLY",(r,n)->row(r),page*20),"total",db.queryForObject("SELECT COUNT(*) FROM slack_inbox"+where,Integer.class),"pending",db.queryForObject("SELECT COUNT(*) FROM slack_inbox WHERE status IN ('PENDING','INVALID')",Integer.class));
  }
  /**
   * What the reporter actually typed in Slack. The source link used to be the whole
