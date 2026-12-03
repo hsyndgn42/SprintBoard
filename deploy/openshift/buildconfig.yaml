@@ -3,6 +3,9 @@ kind: BuildConfig
 metadata:
   name: sprintboard
 spec:
+  # Each build keeps its own pod and three ConfigMaps; keep only the recent ones.
+  successfulBuildsHistoryLimit: 2
+  failedBuildsHistoryLimit: 2
   runPolicy: Serial
   source:
     type: Git
