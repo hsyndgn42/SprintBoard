@@ -9,11 +9,11 @@ spec:
   project: default
   source:
     repoURL: https://github.com/hsyndgn42/SprintBoard.git
-    targetRevision: master
+    targetRevision: feature/oracle-db
     path: deploy/openshift
   destination:
     server: https://kubernetes.default.svc
-    namespace: sprintboard
+    namespace: vibe-api-nt-dev
   syncPolicy:
     automated:
       prune: true

@@ -8,7 +8,7 @@ spec:
     type: Git
     git:
       uri: https://github.com/hsyndgn42/SprintBoard.git
-      ref: master
+      ref: feature/oracle-db
   strategy:
     type: Docker
     dockerStrategy:
