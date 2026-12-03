@@ -388,7 +388,7 @@ public class BackupService {
     for (String table : TABLES.reversed()) db.update("DELETE FROM " + table);
     for (String table : TABLES) {
       var columns = columns(db, table);
-      String sql = "INSERT INTO " + table + " (" + String.join(",", columns.stream().map(Column::name).toList()) + ") VALUES (" + String.join(",", Collections.nCopies(columns.size(), "?")) + ")";
+      String sql = "INSERT INTO " + table + " (" + String.join(",", columns.stream().map(c -> "\"" + c.name().toUpperCase(Locale.ROOT) + "\"").toList()) + ") VALUES (" + String.join(",", Collections.nCopies(columns.size(), "?")) + ")";
       for (JsonNode row : tables.get(table)) db.update(sql, ps -> {
         for (int i=0; i<columns.size(); i++) {
           Column column = columns.get(i); JsonNode value = row.get(column.name());
