@@ -1,0 +1,33 @@
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata:
+  name: sprintboard
+spec:
+  runPolicy: Serial
+  source:
+    type: Git
+    git:
+      uri: https://github.com/hsyndgn42/SprintBoard.git
+      ref: master
+  strategy:
+    type: Docker
+    dockerStrategy:
+      dockerfilePath: Dockerfile
+      # Uncomment when the cluster can only reach internal package mirrors.
+      # buildArgs:
+      #   - name: NPM_REGISTRY
+      #     value: https://nexus.example/repository/npm-proxy/
+      #   - name: MAVEN_MIRROR_URL
+      #     value: https://nexus.example/repository/maven-public/
+  output:
+    to:
+      kind: ImageStreamTag
+      name: sprintboard:latest
+  resources:
+    limits:
+      memory: 3Gi
+    requests:
+      memory: 1Gi
+      cpu: 500m
+  triggers:
+    - type: ConfigChange

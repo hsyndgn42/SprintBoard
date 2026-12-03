@@ -116,6 +116,34 @@ Slack, Jira ve Confluence bağlantıları uygulama içinden (**Ayarlar → Enteg
 3. `git pull --ff-only` ve `mvn clean package` çalıştırın. Hata varsa devam etmeyin.
 4. Uygulamayı aynı veritabanı ayarlarıyla yeniden başlatın. Yeni veritabanı değişiklikleri açılışta otomatik uygulanır.
 
+## OpenShift (GitOps) kurulumu
+
+`deploy/openshift/` altındaki manifestler uygulamayı OpenShift'te Oracle profiliyle çalıştırır. İmaj küme içinde `Dockerfile` ile derlenir (BuildConfig), Argo CD (OpenShift GitOps) manifestleri Git'ten uygular.
+
+1. Değişiklikleri GitHub'a gönderin. BuildConfig `master` dalını derler; başka dal kullanılacaksa `deploy/openshift/buildconfig.yaml` içindeki `ref` ve `deploy/argocd-application.yaml` içindeki `targetRevision` değiştirilmelidir.
+2. Proje ve gizli bilgileri oluşturun (Secret Git'e konmaz). Token anahtarları yerel kurulumdaki dosyalardan alınır; aynı anahtarlar verilmezse Slack/Jira/Confluence tokenları uygulamada yeniden girilmelidir:
+
+   ```powershell
+   oc new-project sprintboard
+   oc create secret generic sprintboard-secrets `
+     --from-literal=SPRINTBOARD_DB_URL="jdbc:oracle:thin:@//HOST:1521/SERVIS" `
+     --from-literal=SPRINTBOARD_DB_USER="KULLANICI" `
+     --from-literal=SPRINTBOARD_DB_PASSWORD="PAROLA" `
+     --from-literal=SPRINTBOARD_SLACK_ENCRYPTION_KEY="$((Get-Content service\data\slack-token.key -Raw).Trim())" `
+     --from-literal=SPRINTBOARD_JIRA_ENCRYPTION_KEY="$((Get-Content service\data\jira-token.key -Raw).Trim())"
+   ```
+
+3. Argo CD uygulamasını oluşturun: `oc apply -f deploy/argocd-application.yaml`. Argo CD'nin `sprintboard` projesini yönetme yetkisi olmalıdır (proje etiketi: `argocd.argoproj.io/managed-by=openshift-gitops`). Argo CD yoksa aynı manifestler `oc apply -k deploy/openshift` ile de uygulanabilir.
+4. İlk derlemeyi izleyin: `oc logs -f bc/sprintboard`. Derleme bitince Deployment yeni imajla otomatik açılır. Adres: `oc get route sprintboard`.
+5. OpenShift örneği açıldıktan sonra aynı Oracle ve Slack'e bağlı yerel örneği kapatın; aksi halde Slack mesajları ve zamanlanmış işler iki kez işlenir.
+
+Notlar:
+
+- Uygulama tek kopya (`replicas: 1`) çalışmalıdır.
+- Küme npm veya Maven Central'a erişemiyorsa BuildConfig'e `NPM_REGISTRY` ve `MAVEN_MIRROR_URL` derleme argümanlarıyla kurum içi depo adresleri verilir.
+- Jira/Confluence için kurumsal sertifikalar OpenShift'in güvenilen CA paketinden (`sprintboard-trusted-ca`) okunur.
+- Kod güncellemesinde imaj kendiliğinden yeniden derlenmez; GitHub webhook tanımlanmadıysa `oc start-build sprintboard` çalıştırın.
+
 ## Proje yapısı
 
 ```text
@@ -128,6 +156,7 @@ service/data/                      Çalışma verisi ve anahtarlar (Git dışın
 backups/                           Yedekler (Git dışında)
 start-sprintboard.cmd              Windows başlatıcı
 KULLANIM_KILAVUZU.md               Kullanım kılavuzu
+Dockerfile, deploy/                OpenShift imajı ve GitOps manifestleri
 ```
 
 ## Güvenlik notları

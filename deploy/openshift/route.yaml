@@ -1,0 +1,14 @@
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: sprintboard
+spec:
+  # Host is left empty so the cluster assigns its default; set it to a fixed name if needed.
+  to:
+    kind: Service
+    name: sprintboard
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect

@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sprintboard-config
+data:
+  SPRING_PROFILES_ACTIVE: oracle
+  SPRINTBOARD_BIND_ADDRESS: 0.0.0.0
+  SPRINTBOARD_PORT: "4181"
+  # TLS ends at the Route; trust its X-Forwarded-* headers so redirects and cookies use https.
+  SERVER_FORWARDHEADERSSTRATEGY: framework
+  SERVER_SERVLET_SESSION_COOKIE_SECURE: "true"
+  SPRINTBOARD_CA_BUNDLE: /etc/sprintboard/ca/ca-bundle.crt

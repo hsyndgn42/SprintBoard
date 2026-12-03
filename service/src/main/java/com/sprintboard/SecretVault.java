@@ -16,7 +16,7 @@ class SecretVault {
  SecretVault(String configured,String file,String label,String tokens){this.configured=configured;this.file=Path.of(file).toAbsolutePath().normalize();this.label=label;this.tokens=tokens;}
  private synchronized byte[] key(boolean create)throws Exception{
   if(key!=null)return key;
-  if(!configured.isBlank())key=Base64.getDecoder().decode(configured);
+  if(!configured.isBlank())key=Base64.getDecoder().decode(configured.trim());
   else if(Files.exists(file))key=Base64.getDecoder().decode(Files.readString(file).trim());
   else{
    if(!create)throw new IllegalStateException(label+" şifreleme anahtarı bulunamadı; anahtarı geri yükleyin veya "+tokens+" silip yeniden girin.");

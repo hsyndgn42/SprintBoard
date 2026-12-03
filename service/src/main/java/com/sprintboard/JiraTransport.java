@@ -56,6 +56,16 @@ public class JiraTransport {
      }
     }catch(Exception outsideWindows){/* Not a Windows host; fall back to the platform default. */}
    }
+   // Linux containers have no Windows store; the corporate roots arrive as a PEM bundle (for
+   // example the OpenShift trusted CA bundle) and are added on top of the JDK public roots.
+   String bundle=System.getenv("SPRINTBOARD_CA_BUNDLE");
+   if(loaded==0&&bundle!=null&&!bundle.isBlank()&&java.nio.file.Files.isReadable(java.nio.file.Path.of(bundle))){
+    var defaults=TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());defaults.init((KeyStore)null);
+    for(var manager:defaults.getTrustManagers())if(manager instanceof javax.net.ssl.X509TrustManager x509)for(var root:x509.getAcceptedIssuers())store.setCertificateEntry("jdk-"+(loaded++),root);
+    try(var in=java.nio.file.Files.newInputStream(java.nio.file.Path.of(bundle))){
+     for(var certificate:java.security.cert.CertificateFactory.getInstance("X.509").generateCertificates(in))store.setCertificateEntry("bundle-"+(loaded++),certificate);
+    }
+   }
    if(loaded==0)return SSLContext.getDefault();
    var factory=TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());factory.init(store);
    var context=SSLContext.getInstance("TLS");context.init(null,factory.getTrustManagers(),null);return context;

@@ -1,0 +1,69 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sprintboard
+  annotations:
+    # Rolls out a new pod whenever the BuildConfig pushes a new sprintboard:latest image.
+    image.openshift.io/triggers: >-
+      [{"from":{"kind":"ImageStreamTag","name":"sprintboard:latest"},"fieldPath":"spec.template.spec.containers[?(@.name==\"sprintboard\")].image"}]
+spec:
+  # Exactly one instance: Slack Socket Mode, the Jira worker and scheduled jobs must not run twice.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: sprintboard
+  template:
+    metadata:
+      labels:
+        app: sprintboard
+    spec:
+      containers:
+        - name: sprintboard
+          image: sprintboard:latest
+          ports:
+            - name: http
+              containerPort: 4181
+          envFrom:
+            - configMapRef:
+                name: sprintboard-config
+            - secretRef:
+                name: sprintboard-secrets
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: trusted-ca
+              mountPath: /etc/sprintboard/ca
+              readOnly: true
+          resources:
+            requests:
+              cpu: 250m
+              memory: 768Mi
+            limits:
+              memory: 1536Mi
+          startupProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 10
+            failureThreshold: 36
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 30
+            failureThreshold: 4
+      volumes:
+        # Only restore safety copies land here; data lives in Oracle and keys come from the Secret.
+        - name: data
+          emptyDir: {}
+        - name: trusted-ca
+          configMap:
+            name: sprintboard-trusted-ca
+            optional: true

@@ -1,0 +1,16 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# The namespace comes from the Argo CD Application destination (or `oc project`).
+labels:
+  - pairs:
+      app.kubernetes.io/name: sprintboard
+      app.kubernetes.io/part-of: sprintboard
+    includeSelectors: false
+resources:
+  - imagestream.yaml
+  - buildconfig.yaml
+  - configmap.yaml
+  - ca-bundle.yaml
+  - deployment.yaml
+  - service.yaml
+  - route.yaml
