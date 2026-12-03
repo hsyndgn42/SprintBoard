@@ -19,7 +19,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 
 @org.junit.jupiter.api.Tag("historical")
 @org.springframework.test.context.ActiveProfiles("historical-tests")
-@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:leaverequest;DB_CLOSE_DELAY=-1","sprintboard.backup-directory=./tmp/leave-request-test-backups"})
+@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:leaverequest;DB_CLOSE_DELAY=-1","sprintboard.backup-directory=./target/test-backups/leave-request-test-backups"})
 @AutoConfigureMockMvc
 @org.springframework.transaction.annotation.Transactional
 class LeaveRequestTest {

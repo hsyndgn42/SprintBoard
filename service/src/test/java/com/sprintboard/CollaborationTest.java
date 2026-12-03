@@ -17,7 +17,7 @@ import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
-@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:collaboration;DB_CLOSE_DELAY=-1","sprintboard.backup-directory=./tmp/collaboration-test-backups"})
+@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:collaboration;DB_CLOSE_DELAY=-1","sprintboard.backup-directory=./target/test-backups/collaboration-test-backups"})
 @AutoConfigureMockMvc
 @org.junit.jupiter.api.Tag("historical")
 @org.springframework.test.context.ActiveProfiles("historical-tests")

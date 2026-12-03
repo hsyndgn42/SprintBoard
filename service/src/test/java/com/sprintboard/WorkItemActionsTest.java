@@ -14,7 +14,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 @org.junit.jupiter.api.Tag("historical")
 @org.springframework.test.context.ActiveProfiles("historical-tests")
-@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:workactions;DB_CLOSE_DELAY=-1","sprintboard.backup-directory=./tmp/work-actions-backups"})
+@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:workactions;DB_CLOSE_DELAY=-1","sprintboard.backup-directory=./target/test-backups/work-actions-backups"})
 @AutoConfigureMockMvc @Transactional
 class WorkItemActionsTest{
  @Autowired WorkspaceService w;@Autowired JdbcTemplate db;@Autowired MockMvc mvc;@Autowired BackupService backups;@Autowired ObjectMapper mapper;

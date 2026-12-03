@@ -13,7 +13,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
-@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:defectreserve;DB_CLOSE_DELAY=-1","sprintboard.backup-directory=./tmp/defect-reserve-test-backups"})
+@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:defectreserve;DB_CLOSE_DELAY=-1","sprintboard.backup-directory=./target/test-backups/defect-reserve-test-backups"})
 @AutoConfigureMockMvc @Transactional
 @org.junit.jupiter.api.Tag("historical")
 @org.springframework.test.context.ActiveProfiles("historical-tests")

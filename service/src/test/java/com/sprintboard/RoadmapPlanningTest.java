@@ -9,7 +9,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
-@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:roadmapplanningtest;DB_CLOSE_DELAY=-1","sprintboard.backup-directory=./tmp/roadmap-planning-test"})
+@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:roadmapplanningtest;DB_CLOSE_DELAY=-1","sprintboard.backup-directory=./target/test-backups/roadmap-planning-test"})
 @Transactional
 class RoadmapPlanningTest {
   @Autowired WorkspaceService w;@Autowired JdbcTemplate j;@Autowired BackupService backups;@Autowired ObjectMapper m;

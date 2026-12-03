@@ -11,7 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @org.junit.jupiter.api.Tag("historical")
 @org.springframework.test.context.ActiveProfiles("historical-tests")
-@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:roadmaptest;DB_CLOSE_DELAY=-1","sprintboard.backup-directory=./tmp/roadmap-test-backups"})
+@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:roadmaptest;DB_CLOSE_DELAY=-1","sprintboard.backup-directory=./target/test-backups/roadmap-test-backups"})
 @Transactional
 class RoadmapEffortTest {
   @Autowired WorkspaceService w;@Autowired JdbcTemplate j;@Autowired BackupService backups;@Autowired ObjectMapper mapper;

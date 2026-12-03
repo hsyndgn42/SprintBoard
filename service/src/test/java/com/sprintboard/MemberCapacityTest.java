@@ -16,7 +16,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 
 @org.junit.jupiter.api.Tag("historical")
 @org.springframework.test.context.ActiveProfiles("historical-tests")
-@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:memberpolicytest;DB_CLOSE_DELAY=-1","sprintboard.backup-directory=./tmp/member-policy-test"})
+@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:memberpolicytest;DB_CLOSE_DELAY=-1","sprintboard.backup-directory=./target/test-backups/member-policy-test"})
 @AutoConfigureMockMvc @Transactional
 class MemberCapacityTest {
  @Autowired WorkspaceService w;@Autowired MemberCapacityService p;@Autowired JdbcTemplate j;@Autowired BackupService b;@Autowired ObjectMapper m;@Autowired MockMvc mvc;

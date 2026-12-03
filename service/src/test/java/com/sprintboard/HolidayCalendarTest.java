@@ -16,7 +16,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 @org.junit.jupiter.api.Tag("historical")
 @org.springframework.test.context.ActiveProfiles("historical-tests")
-@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:holidaytest;DB_CLOSE_DELAY=-1","sprintboard.backup-directory=./tmp/holiday-test"})
+@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:holidaytest;DB_CLOSE_DELAY=-1","sprintboard.backup-directory=./target/test-backups/holiday-test"})
 @AutoConfigureMockMvc @Transactional
 class HolidayCalendarTest {
   @Autowired HolidayCalendarService h;@Autowired WorkspaceService w;@Autowired JdbcTemplate j;@Autowired BackupService b;@Autowired ObjectMapper m;@Autowired MockMvc mvc;

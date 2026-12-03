@@ -10,7 +10,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
-@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:bauroadmaptest;DB_CLOSE_DELAY=-1","sprintboard.backup-directory=./tmp/bau-auto-test-backups"})
+@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:bauroadmaptest;DB_CLOSE_DELAY=-1","sprintboard.backup-directory=./target/test-backups/bau-auto-test-backups"})
 class BauRoadmapTest {
   @Autowired WorkspaceService w;@Autowired JdbcTemplate j;@Autowired BackupService backups;@Autowired ObjectMapper m;
   String sprint(){return w.createSprint(Map.of("name","BAU auto test","start","2027-01-04","end","2027-01-22")).get("id").toString();}

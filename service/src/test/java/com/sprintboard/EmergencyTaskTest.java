@@ -15,7 +15,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 @org.junit.jupiter.api.Tag("historical")
 @org.springframework.test.context.ActiveProfiles("historical-tests")
-@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:emergency;DB_CLOSE_DELAY=-1","sprintboard.backup-directory=./tmp/emergency-test-backups"})
+@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:emergency;DB_CLOSE_DELAY=-1","sprintboard.backup-directory=./target/test-backups/emergency-test-backups"})
 @AutoConfigureMockMvc
 class EmergencyTaskTest{
  @Autowired WorkspaceService workspace;@Autowired JdbcTemplate db;@Autowired MockMvc mvc;@Autowired ObjectMapper mapper;@Autowired BackupService backups;

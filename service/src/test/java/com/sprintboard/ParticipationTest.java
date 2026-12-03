@@ -10,7 +10,7 @@ import org.springframework.test.web.servlet.MockMvc;import org.springframework.j
 import org.springframework.transaction.annotation.Transactional;import com.fasterxml.jackson.databind.ObjectMapper;import com.fasterxml.jackson.databind.node.ObjectNode;
 @org.junit.jupiter.api.Tag("historical")
 @org.springframework.test.context.ActiveProfiles("historical-tests")
-@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:participationtest;DB_CLOSE_DELAY=-1","sprintboard.backup-directory=./tmp/participation-test"})
+@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:participationtest;DB_CLOSE_DELAY=-1","sprintboard.backup-directory=./target/test-backups/participation-test"})
 @AutoConfigureMockMvc @Transactional
 class ParticipationTest{
  @Autowired WorkspaceService w;@Autowired ParticipationService p;@Autowired JdbcTemplate j;@Autowired BackupService b;@Autowired ObjectMapper m;@Autowired MockMvc mvc;

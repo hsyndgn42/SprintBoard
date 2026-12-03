@@ -14,7 +14,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
-@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:workscheduletest;DB_CLOSE_DELAY=-1","sprintboard.backup-directory=./tmp/work-schedule-test"})
+@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:workscheduletest;DB_CLOSE_DELAY=-1","sprintboard.backup-directory=./target/test-backups/work-schedule-test"})
 @AutoConfigureMockMvc @Transactional
 class WorkScheduleTest{
  @Autowired WorkspaceService w;@Autowired WorkScheduleService s;@Autowired JdbcTemplate j;@Autowired BackupService b;@Autowired ObjectMapper m;@Autowired MockMvc mvc;
