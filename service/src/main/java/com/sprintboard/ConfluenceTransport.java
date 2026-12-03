@@ -48,7 +48,16 @@ public class ConfluenceTransport {
    var builder=HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(30)).header("Authorization","Bearer "+token).header("Accept","application/json");
    if(body==null)builder.method(method,HttpRequest.BodyPublishers.noBody());
    else builder.header("Content-Type","application/json").method(method,HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body),StandardCharsets.UTF_8));
-   var response=http.send(builder.build(),HttpResponse.BodyHandlers.ofInputStream());
+   var request=builder.build();
+   var response=http.send(request,HttpResponse.BodyHandlers.ofInputStream());
+   if(response.statusCode()==429){
+    response.body().close();
+    long wait=retryAfter(response);
+    org.slf4j.LoggerFactory.getLogger(ConfluenceTransport.class).warn("Confluence rate limited {} {} (Retry-After={}s, headers={})",method,path,wait,response.headers().map().entrySet().stream().filter(h->h.getKey().toLowerCase().contains("rate")).toList());
+    // A short pause is cheaper than making the person click again and spend another request.
+    if(wait<=5){Thread.sleep(Math.max(1,wait)*1000);response=http.send(request,HttpResponse.BodyHandlers.ofInputStream());}
+    if(response.statusCode()==429){response.body().close();long again=retryAfter(response);throw new Rejected("Confluence istek sınırına ulaşıldı. "+(again>0?again+" saniye":"Biraz")+" bekleyip tek sefer tekrar deneyin; her deneme süreyi uzatabilir.");}
+   }
    try(var stream=response.body()){
     byte[] data=stream.readNBytes(MAX_BODY+1);
     if(data.length>MAX_BODY)throw new Rejected("Confluence yanıtı boyut sınırını aştı.");
@@ -57,6 +66,10 @@ public class ConfluenceTransport {
   }catch(InterruptedException e){Thread.currentThread().interrupt();throw new IllegalStateException("Confluence bağlantısı durduruldu.");}
   catch(IllegalStateException|IllegalArgumentException e){throw e;}
   catch(Exception e){throw new IllegalStateException(reason(uri,e));}
+ }
+
+ private static long retryAfter(HttpResponse<?> response){
+  try{return Long.parseLong(response.headers().firstValue("Retry-After").orElse("0").trim());}catch(NumberFormatException e){return 0;}
  }
 
  /**
