@@ -392,9 +392,13 @@ public class BackupService {
       for (JsonNode row : tables.get(table)) db.update(sql, ps -> {
         for (int i=0; i<columns.size(); i++) {
           Column column = columns.get(i); JsonNode value = row.get(column.name());
-          if (value.isNull() || table.equals("backlog_item") && column.name().equals("repeat_of_id")) ps.setNull(i+1, column.type());
+          boolean zoned = column.type() == Types.TIMESTAMP_WITH_TIMEZONE || column.type() == -101;
+          if (value.isNull() || table.equals("backlog_item") && column.name().equals("repeat_of_id")) ps.setNull(i+1, zoned ? Types.TIMESTAMP_WITH_TIMEZONE : column.type());
           else if (value.isBoolean()) ps.setBoolean(i+1, value.booleanValue());
           else if (value.isNumber()) ps.setObject(i+1, value.numberValue());
+          else if (zoned) ps.setObject(i+1, parseZoned(value.textValue()));
+          else if (column.type() == Types.DATE) ps.setDate(i+1, java.sql.Date.valueOf(value.textValue().substring(0, 10)));
+          else if (column.type() == Types.TIMESTAMP) ps.setTimestamp(i+1, java.sql.Timestamp.valueOf(value.textValue().replace('T', ' ').replaceAll("(Z|[+-]\\d{2}(:?\\d{2})?)$", "")));
           else ps.setString(i+1, value.textValue());
         }
       });
