@@ -419,7 +419,7 @@ public class BackupService {
     JsonNode backup = validate(request.path("backup"));
     if (!fingerprint(backup).equals(request.path("backupFingerprint").asText())) throw new IllegalArgumentException("Seçili dosya değişti. Önizlemeyi yeniden oluşturun.");
     var current = tableData();
-    if (!fingerprint(current).equals(request.path("currentFingerprint").asText())) throw new IllegalArgumentException("Mevcut veri önizlemeden sonra değişti. Önizlemeyi yenileyin.");
+    if (!fingerprint(mapper.valueToTree(current)).equals(request.path("currentFingerprint").asText())) throw new IllegalArgumentException("Mevcut veri önizlemeden sonra değişti. Önizlemeyi yenileyin.");
     Path safetyFile = directory.resolve("before-restore-" + UUID.randomUUID() + ".json");
     try {
       Files.createDirectories(directory);
