@@ -48,7 +48,7 @@ public class ConfluenceBacklogService {
   var result=transport.put(c.baseUrl(),configs.token(),"/rest/api/content/"+p.pageId(),payload);
   if(!p.pageId().equals(result.path("id").asText())||result.path("version").path("number").asInt()!=p.pageVersion()+1)throw new IllegalStateException("Wiki gönderim sonucu doğrulanamadı. Yeniden göndermeden önce wiki sayfasını kontrol edin.");
   String sentAt=clock.instant().toString(),actor=TaskActivity.actor();
-  db.update("MERGE INTO confluence_backlog_publish(id,base_url,page_id,page_version,published_at,published_by,item_count,scope_label) KEY(id) VALUES(1,?,?,?,?,?,?,?)",c.baseUrl(),p.pageId(),p.pageVersion()+1,sentAt,actor,p.rows().size(),p.scope());
+  Sql.upsert(db,"confluence_backlog_publish","id","base_url,page_id,page_version,published_at,published_by,item_count,scope_label",1,c.baseUrl(),p.pageId(),p.pageVersion()+1,sentAt,actor,p.rows().size(),p.scope());
   try{db.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json) VALUES(CURRENT_TIMESTAMP,'confluence','backlog','backlog-published',?)",mapper.writeValueAsString(Map.of("actor",actor,"pageId",p.pageId(),"pageVersion",p.pageVersion()+1,"itemCount",p.rows().size(),"scope",p.scope())));}catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException(e);}
   return Map.of("pageId",p.pageId(),"pageUrl",p.pageUrl(),"pageVersion",p.pageVersion()+1,"publishedAt",sentAt,"itemCount",p.rows().size());
  }

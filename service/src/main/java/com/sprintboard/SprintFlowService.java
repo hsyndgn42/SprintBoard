@@ -56,7 +56,7 @@ public class SprintFlowService {
     var old=blocker(id);
     if(!Boolean.TRUE.equals(old.get("blocked")))return;
     String reason="BAU otomatik Done kapanışı.";
-    jdbc.update("UPDATE task_blocker SET blocked=FALSE,reason=?,updated_at=?,version=version+1 WHERE task_id=?",reason,Instant.now().toString(),id);
+    jdbc.update("UPDATE task_blocker SET blocked=false,reason=?,updated_at=?,version=version+1 WHERE task_id=?",reason,Instant.now().toString(),id);
     TaskActivity.record(jdbc,mapper,id,"UNBLOCKED",map("previous",old,"blocked",false,"reason",reason,"automaticBau",true));
   }
   @Transactional
@@ -68,7 +68,7 @@ public class SprintFlowService {
     var task=rows.getFirst();if(BauPolicy.isBau(task)&&Boolean.TRUE.equals(input.get("blocked")))throw new IllegalArgumentException("BAU otomatik Done kabul edilir; engel bildirilemez.");if(!List.of("todo","doing").contains(task.get("STATUS"))||"LEAVE".equals(task.get("WORK_KIND"))||"LEAVE".equals(task.get("TASK_SUBTYPE")))throw new IllegalArgumentException("Engel yalnız açık, izin dışındaki işlere uygulanır.");
     int expected=version(input);var old=blocker(id);if(expected!=((Number)old.get("version")).intValue())throw new IllegalArgumentException("Engel bilgisi değişti; sayfayı yenileyin.");
     if(!(input.get("blocked") instanceof Boolean b))throw new IllegalArgumentException("Engel durumu gerekli.");String reason=reason(input);
-    jdbc.update("MERGE INTO task_blocker(task_id,blocked,reason,updated_at,version) KEY(task_id) VALUES (?,?,?,?,?)",id,b,reason,Instant.now().toString(),expected+1);
+    Sql.upsert(jdbc,"task_blocker","task_id","blocked,reason,updated_at,version",id,b,reason,Instant.now().toString(),expected+1);
     TaskActivity.record(jdbc,mapper,id,b?"BLOCKED":"UNBLOCKED",map("previous",old,"blocked",b,"reason",reason));
     return blocker(id);
   }

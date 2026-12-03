@@ -27,7 +27,7 @@ public class JiraPbiService {
 
  /** One queued item per call so the caller controls the one-request-per-second pacing. */
  public boolean sendNext(){
-  var due=db.queryForList("SELECT id,local_id,attempts FROM jira_issue_link WHERE local_kind='backlog' AND state='PENDING' AND (next_attempt_at IS NULL OR next_attempt_at<=?) ORDER BY created_at LIMIT 1",now());
+  var due=db.queryForList("SELECT id,local_id,attempts FROM jira_issue_link WHERE local_kind='backlog' AND state='PENDING' AND (next_attempt_at IS NULL OR next_attempt_at<=?) ORDER BY created_at FETCH FIRST 1 ROWS ONLY",now());
   if(due.isEmpty())return false;
   send(String.valueOf(due.getFirst().get("id")),String.valueOf(due.getFirst().get("local_id")),((Number)due.getFirst().get("attempts")).intValue());
   return true;

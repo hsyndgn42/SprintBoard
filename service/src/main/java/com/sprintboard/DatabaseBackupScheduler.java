@@ -84,7 +84,7 @@ public class DatabaseBackupScheduler {
   try{
    // BACKUP TO is H2's online consistent snapshot, not a copy of an open .mv.db file.
    db.execute("BACKUP TO '"+raw.toString().replace("'","''")+"'");
-   boolean secrets=db.queryForObject("SELECT COUNT(*) FROM slack_config WHERE bot_secret<>'' OR app_secret<>''",Integer.class)>0;
+   boolean secrets=db.queryForObject("SELECT COUNT(*) FROM slack_config WHERE LENGTH(bot_secret)>0 OR LENGTH(app_secret)>0",Integer.class)>0;
    if(secrets&&externalKey.isBlank()&&!Files.isRegularFile(keyFile))throw new IOException("Slack recovery key missing");
    try(var out=new ZipOutputStream(Files.newOutputStream(bundle))){
     out.putNextEntry(new ZipEntry("database.zip"));Files.copy(raw,out);out.closeEntry();

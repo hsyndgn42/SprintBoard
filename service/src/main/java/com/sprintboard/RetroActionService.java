@@ -75,7 +75,7 @@ public class RetroActionService {
    if(Set.of("DONE","CANCELLED").contains(row.get("STATUS")))throw new IllegalArgumentException("Backlog işi oluşturmak için aksiyon açık olmalı.");
    Map<String,Object> task=new HashMap<>(input);task.put("title",row.get("TITLE"));task.put("criteria",row.get("DESCRIPTION"));
    String owner=Objects.toString(row.get("OWNER_ID"),"");
-   task.put("ownerId",!owner.isBlank()&&jdbc.queryForObject("SELECT COUNT(*) FROM member WHERE id=? AND active=TRUE",Integer.class,owner)>0?owner:"");
+   task.put("ownerId",!owner.isBlank()&&jdbc.queryForObject("SELECT COUNT(*) FROM member WHERE id=? AND active=true",Integer.class,owner)>0?owner:"");
    Object raw=input.getOrDefault("estimatedHours",0);
    if(!(raw instanceof Number n)||!Double.isFinite(n.doubleValue())||n.doubleValue()<0)throw new IllegalArgumentException("Geçerli, negatif olmayan efor girin.");
    String backlog=workspace.createBacklog(task).get("id").toString();

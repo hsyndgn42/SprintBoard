@@ -83,7 +83,7 @@ public class AccountService implements UserDetailsService {
   }
 
   public boolean sessionValid(AccountPrincipal principal) {
-    return jdbc.queryForObject("SELECT COUNT(*) FROM app_user WHERE username=? AND active=TRUE AND session_version=?",
+    return jdbc.queryForObject("SELECT COUNT(*) FROM app_user WHERE username=? AND active=true AND session_version=?",
         Integer.class, principal.getUsername(), principal.sessionVersion()) == 1;
   }
 
@@ -123,7 +123,7 @@ public class AccountService implements UserDetailsService {
   }
 
   public List<Map<String, Object>> events() {
-    return jdbc.query("SELECT id,occurred_at,entity_id,action,detail_json FROM audit_event WHERE entity_type='account' ORDER BY id DESC LIMIT 100",
+    return jdbc.query("SELECT id,occurred_at,entity_id,action,detail_json FROM audit_event WHERE entity_type='account' ORDER BY id DESC FETCH FIRST 100 ROWS ONLY",
         (rs, row) -> {
           String actor;
           try { actor = mapper.readTree(rs.getString("detail_json")).path("actor").asText(); }

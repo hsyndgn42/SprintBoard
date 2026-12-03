@@ -52,7 +52,7 @@ public class LoginSecurityService {
   }
   private Permit reject(Bucket bucket, String username, String source, long now) {
     if (!bucket.logged()) {
-      jdbc.update("UPDATE login_throttle SET blocked_logged=TRUE WHERE bucket_key=?",bucket.key());
+      jdbc.update("UPDATE login_throttle SET blocked_logged=true WHERE bucket_key=?",bucket.key());
       audit(username, source, "LOGIN_BLOCKED");
     }
     return new Permit(false,Math.max(1,(bucket.expiresAt()-now+999)/1000),null,0,0);
@@ -96,7 +96,7 @@ public class LoginSecurityService {
       Bucket account=bucket("P:"+hash(normalized(username)),now);
       if (account.count()>=accountLimit) {
         if (!account.logged()) {
-          jdbc.update("UPDATE login_throttle SET blocked_logged=TRUE WHERE bucket_key=?",account.key());
+          jdbc.update("UPDATE login_throttle SET blocked_logged=true WHERE bucket_key=?",account.key());
           audit(username,source,"PASSWORD_CHANGE_BLOCKED");
         }
         return new Permit(false,Math.max(1,(account.expiresAt()-now+999)/1000),null,0,0);
@@ -125,7 +125,7 @@ public class LoginSecurityService {
   }
 
   public List<Map<String,Object>> events() {
-    return jdbc.query("SELECT id,occurred_at,entity_id,action,detail_json FROM audit_event WHERE entity_type='authentication' AND occurred_at>=? ORDER BY id DESC LIMIT 100",
+    return jdbc.query("SELECT id,occurred_at,entity_id,action,detail_json FROM audit_event WHERE entity_type='authentication' AND occurred_at>=? ORDER BY id DESC FETCH FIRST 100 ROWS ONLY",
         (rs,row)-> {
           String source;
           try { source=mapper.readTree(rs.getString("detail_json")).path("sourceId").asText(); }

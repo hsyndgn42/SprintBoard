@@ -40,7 +40,7 @@ Map.of("code","OTHER_BAU","category","BAU","label","Diğer BAU","active",true,"s
    var row=list().stream().filter(r->code.equals(r.get("code"))).findFirst().orElse(null);if(row==null)return null;
    boolean active=Boolean.TRUE.equals(input.get("active"));
    if(!active&&Boolean.TRUE.equals(row.get("protected")))throw new IllegalArgumentException("Otomatik BAU ve izin hesaplamalarının sistem alt türü pasifleştirilemez.");
-   if(!active&&Set.of("TEST","DEFECT","BAU").contains(row.get("category"))&&jdbc.queryForObject("SELECT COUNT(*) FROM task_subtype WHERE category=? AND active=TRUE AND code<>?",Integer.class,row.get("category"),code)==0)throw new IllegalArgumentException("Bu ana türde en az bir etkin alt tür kalmalı.");
+   if(!active&&Set.of("TEST","DEFECT","BAU").contains(row.get("category"))&&jdbc.queryForObject("SELECT COUNT(*) FROM task_subtype WHERE category=? AND active=true AND code<>?",Integer.class,row.get("category"),code)==0)throw new IllegalArgumentException("Bu ana türde en az bir etkin alt tür kalmalı.");
    jdbc.update("UPDATE task_subtype SET active=? WHERE code=?",active,code);audit(code,active?"subtype-enabled":"subtype-disabled");
    return list().stream().filter(r->code.equals(r.get("code"))).findFirst().orElseThrow();
  }

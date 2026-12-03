@@ -119,7 +119,7 @@ public class JiraSprintService {
  public boolean syncNext(){
   var config=configs.load();
   if(!config.enabled())return false;
-  var waiting=db.queryForList("SELECT * FROM sprint WHERE jira_sprint_state IN ('PENDING','SENT') AND status IN ('active','planned') AND (jira_sprint_retry_at IS NULL OR jira_sprint_retry_at<=?) ORDER BY number LIMIT 1",now());
+  var waiting=db.queryForList("SELECT * FROM sprint WHERE jira_sprint_state IN ('PENDING','SENT') AND status IN ('active','planned') AND (jira_sprint_retry_at IS NULL OR jira_sprint_retry_at<=?) ORDER BY \"NUMBER\" FETCH FIRST 1 ROWS ONLY",now());
   if(waiting.isEmpty())return false;
   var sprint=waiting.getFirst();
   String id=String.valueOf(sprint.get("ID"));
@@ -183,7 +183,7 @@ public class JiraSprintService {
   var keys=db.queryForList("""
     SELECT t.backlog_id,l.jira_issue_key FROM sprint_task t
     JOIN jira_issue_link l ON l.local_kind='backlog' AND l.local_id=t.backlog_id AND l.state='SENT'
-    WHERE t.sprint_id=? AND l.jira_issue_key IS NOT NULL AND l.jira_issue_key<>''
+    WHERE t.sprint_id=? AND l.jira_issue_key IS NOT NULL AND LENGTH(l.jira_issue_key)>0
       AND NOT EXISTS (SELECT 1 FROM jira_sprint_issue p WHERE p.sprint_id=t.sprint_id AND p.backlog_id=t.backlog_id)
     ORDER BY t.id LIMIT """+" "+BATCH,sprintId);
   if(keys.isEmpty()){
@@ -195,7 +195,7 @@ public class JiraSprintService {
   for(var row:keys)array.add(Objects.toString(row.get("JIRA_ISSUE_KEY"),""));
   transport.post(config.baseUrl(),configs.token(),"/rest/agile/1.0/sprint/"+jiraSprintId+"/issue",body);
   for(var row:keys)
-   db.update("MERGE INTO jira_sprint_issue(sprint_id,backlog_id,jira_issue_key,placed_at) KEY(sprint_id,backlog_id) VALUES(?,?,?,?)",
+   Sql.upsert(db,"jira_sprint_issue","sprint_id,backlog_id","jira_issue_key,placed_at",
      sprintId,row.get("BACKLOG_ID"),row.get("JIRA_ISSUE_KEY"),now());
   db.update("UPDATE sprint SET jira_sprint_error='',jira_sprint_attempts=0,jira_sprint_retry_at=NULL WHERE id=?",sprintId);
   audit(sprintId,"jira-sprint-issues-placed",Map.of("jiraSprintId",jiraSprintId,"count",keys.size()));

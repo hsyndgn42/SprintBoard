@@ -16,7 +16,7 @@ public class LeaveLedgerService {
     return j.queryForList("SELECT id,name FROM member ORDER BY name").stream().map(member->balance(member.get("ID").toString(),member.get("NAME").toString())).toList();
   }
   private Map<String,Object> balance(String member,String name){
-    var snapshots=j.queryForList("SELECT o.*,s.number sprint_number,s.name sprint_name FROM overtime_snapshot o JOIN sprint s ON s.id=o.sprint_id WHERE member_id=? ORDER BY s.number,o.id",member);
+    var snapshots=j.queryForList("SELECT o.*,s.\"NUMBER\" sprint_number,s.name sprint_name FROM overtime_snapshot o JOIN sprint s ON s.id=o.sprint_id WHERE member_id=? ORDER BY s.\"NUMBER\",o.id",member);
     var warnings=new ArrayList<String>(); Map<String,Object> previous=null;
     for(var row:snapshots){
       if(n(row,"BALANCE_HOURS")<0)warnings.add(row.get("SPRINT_NAME")+": negatif geçmiş bakiye");
@@ -74,10 +74,10 @@ public class LeaveLedgerService {
     String accounting="NONE";double hours=0;
     if(kind.equals("OVERTIME")){
       accounting=text(input,"overtimeAccounting");if(!Set.of("DEBIT","IN_SNAPSHOT").contains(accounting))throw new IllegalArgumentException("Mesai izninin bakiyeden düşüleceğini veya geçmiş bakiyede zaten bulunduğunu belirtin.");
-      if(accounting.equals("IN_SNAPSHOT")&&j.queryForObject("SELECT COUNT(*) FROM overtime_snapshot o JOIN sprint s ON s.id=o.sprint_id WHERE o.member_id=? AND s.number>=?",Integer.class,member,s.getFirst().get("NUMBER"))==0)throw new IllegalArgumentException("Bu izin dönemini kapsayan geçmiş mesai bakiyesi yok; yeni kullanım seçin.");
+      if(accounting.equals("IN_SNAPSHOT")&&j.queryForObject("SELECT COUNT(*) FROM overtime_snapshot o JOIN sprint s ON s.id=o.sprint_id WHERE o.member_id=? AND s.\"NUMBER\">=?",Integer.class,member,s.getFirst().get("NUMBER"))==0)throw new IllegalArgumentException("Bu izin dönemini kapsayan geçmiş mesai bakiyesi yok; yeni kullanım seçin.");
       hours=old!=null&&samePeriod&&"OVERTIME".equals(old.get("LEAVE_TYPE"))?n(old,"OVERTIME_HOURS"):round(days*new MemberCapacityService(j).forSprint(sprint,member,schedule.hoursPerDay()).hoursPerDay());
       if(accounting.equals("IN_SNAPSHOT")){
-        double recorded=j.queryForObject("SELECT o.used_cumulative_hours FROM overtime_snapshot o JOIN sprint s ON s.id=o.sprint_id WHERE o.member_id=? ORDER BY s.number DESC,o.id DESC LIMIT 1",Double.class,member);
+        double recorded=j.queryForObject("SELECT o.used_cumulative_hours FROM overtime_snapshot o JOIN sprint s ON s.id=o.sprint_id WHERE o.member_id=? ORDER BY s.\"NUMBER\" DESC,o.id DESC FETCH FIRST 1 ROWS ONLY",Double.class,member);
         double linked=j.queryForObject("SELECT COALESCE(SUM(overtime_hours),0) FROM leave_record WHERE member_id=? AND overtime_accounting='IN_SNAPSHOT' AND id<>?",Double.class,member,id==null?"":id);
         if(linked+hours>recorded+.001)throw new IllegalArgumentException("Geçmiş bakiyeye bağlı izin saatleri, kayıtlı kümülatif kullanımı aşıyor. Kaynak mesai tablosunu kontrol edin.");
       }

@@ -18,7 +18,7 @@ public class CollaborationService {
   private boolean admin(){var a=SecurityContextHolder.getContext().getAuthentication();return a!=null&&a.getAuthorities().stream().anyMatch(r->r.getAuthority().equals("ROLE_ADMIN"));}
   private void requireAdmin(){if(!admin())throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Yönetici yetkisi gerekli.");}
   public Map<String,Object> identity(String username){
-    var rows=db.query("SELECT m.id,m.name FROM app_user u JOIN member m ON m.id=u.member_id WHERE u.username=? AND u.active=TRUE AND m.active=TRUE",(r,i)->Map.<String,Object>of("memberId",r.getString(1),"memberName",r.getString(2)),username);
+    var rows=db.query("SELECT m.id,m.name FROM app_user u JOIN member m ON m.id=u.member_id WHERE u.username=? AND u.active=true AND m.active=true",(r,i)->Map.<String,Object>of("memberId",r.getString(1),"memberName",r.getString(2)),username);
     return rows.isEmpty()?Map.of():rows.getFirst();
   }
   private Map<String,Object> self(){var me=identity(TaskActivity.actor());if(me.isEmpty())throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Hesabınız etkin bir takım üyesine bağlı değil. Yöneticiyle görüşün.");return me;}
@@ -27,7 +27,7 @@ public class CollaborationService {
     var users=db.queryForList("SELECT username FROM app_user WHERE username=? FOR UPDATE",String.class,username);if(users.isEmpty())throw new IllegalArgumentException("Hesap bulunamadı.");
     String member=text(input,"memberId");
     if(!member.isBlank()){
-      if(db.queryForObject("SELECT COUNT(*) FROM member WHERE id=? AND active=TRUE",Integer.class,member)!=1)throw new IllegalArgumentException("Etkin takım üyesi seçin.");
+      if(db.queryForObject("SELECT COUNT(*) FROM member WHERE id=? AND active=true",Integer.class,member)!=1)throw new IllegalArgumentException("Etkin takım üyesi seçin.");
       if(db.queryForObject("SELECT COUNT(*) FROM app_user WHERE member_id=? AND username<>?",Integer.class,member,username)>0)throw new IllegalArgumentException("Bu üye başka bir hesaba bağlı.");
     }
     db.update("UPDATE app_user SET member_id=?,session_version=session_version+1 WHERE username=?",member.isBlank()?null:member,username);
@@ -157,7 +157,7 @@ public class CollaborationService {
     Object entry=null;
     if("APPROVED".equals(result)){
       activeLeaveSprint(s);
-      if(db.queryForObject("SELECT COUNT(*) FROM member WHERE id=? AND active=TRUE",Integer.class,r.get("MEMBER_ID"))!=1)throw new IllegalArgumentException("Üye artık aktif değil.");
+      if(db.queryForObject("SELECT COUNT(*) FROM member WHERE id=? AND active=true",Integer.class,r.get("MEMBER_ID"))!=1)throw new IllegalArgumentException("Üye artık aktif değil.");
       entry=workspace.createLeave(leaveInput(r)).get("id");
     }
     db.update("UPDATE leave_request SET status=?,decided_at=?,decided_by=?,decision_note=?,entry_id=? WHERE id=?",result,Instant.now().toString(),TaskActivity.actor(),note,entry,id);

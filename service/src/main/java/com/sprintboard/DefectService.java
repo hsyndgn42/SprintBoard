@@ -49,7 +49,7 @@ public class DefectService {
     var old=all().getOrDefault(id,empty());
     boolean changed=!verification.equals(old.get("verification"))||!Objects.equals(verifier.isBlank()?null:verifier,old.get("verifierId"))||!note.equals(old.get("verificationNote"));
     Object at=Set.of("PASSED","FAILED").contains(verification)?changed?Instant.now().toString():old.get("verifiedAt"):null;
-    jdbc.update("MERGE INTO defect_detail(backlog_id,severity,environment,related_id,verification,verifier_id,verification_note,verified_at) KEY(backlog_id) VALUES (?,?,?,?,?,?,?,?)",id,severity,environment,related.isBlank()?null:related,verification,verifier.isBlank()?null:verifier,note,at);
+    Sql.upsert(jdbc,"defect_detail","backlog_id","severity,environment,related_id,verification,verifier_id,verification_note,verified_at",id,severity,environment,related.isBlank()?null:related,verification,verifier.isBlank()?null:verifier,note,at);
     jdbc.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json) VALUES (CURRENT_TIMESTAMP,'backlog',?,'defect-updated',?)",id,"{\"verification\":\""+verification+"\",\"severity\":\""+severity+"\",\"environment\":\""+environment+"\"}");
     return all().get(id);
   }

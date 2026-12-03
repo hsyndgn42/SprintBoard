@@ -420,7 +420,7 @@ public class BackupService {
     // Product restore must not accidentally grant member permissions through reused identifiers.
     jdbc.update("UPDATE app_user SET member_id=NULL,session_version=session_version+1 WHERE member_id IS NOT NULL");
     // An intentionally empty restored workspace must not be repopulated from historical seed on restart.
-    jdbc.update("MERGE INTO product_setting(setting_key,setting_value) KEY(setting_key) VALUES ('restore_completed','true')");
+    Sql.upsert(jdbc,"product_setting","setting_key","setting_value","restore_completed","true");
     jdbc.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json) VALUES (CURRENT_TIMESTAMP,'workspace','restore','restored',?)",
         "{\"safetyBackup\":\"" + safetyFile.getFileName() + "\"}");
     return Map.of("restored",true,"safetyBackup",safetyFile.getFileName().toString());

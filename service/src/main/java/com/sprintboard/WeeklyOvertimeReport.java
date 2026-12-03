@@ -19,7 +19,7 @@ public class WeeklyOvertimeReport {
  @org.springframework.transaction.annotation.Transactional(readOnly=true,isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
  public Report build(LocalDate from,Instant generated){
   LocalDate to=from.plusDays(6);var balances=new LeaveLedgerService(db,mapper).balances();var people=new ArrayList<Map<String,Object>>();
-  for(var member:db.queryForList("SELECT id,name FROM member WHERE active=TRUE ORDER BY name")){
+  for(var member:db.queryForList("SELECT id,name FROM member WHERE active=true ORDER BY name")){
    String id=member.get("ID").toString();var balance=balances.stream().filter(b->id.equals(b.get("memberId"))).findFirst().orElseThrow();
    double weekly=db.queryForObject("SELECT COALESCE(SUM(e.earned_hours),0) FROM overtime_entry e WHERE e.member_id=? AND EXISTS (SELECT 1 FROM overtime_request r WHERE r.entry_id=e.id AND r.status='APPROVED' AND r.work_date BETWEEN ? AND ?)",Double.class,id,java.sql.Date.valueOf(from),java.sql.Date.valueOf(to));
    double undated=db.queryForObject("SELECT COALESCE(SUM(e.earned_hours),0) FROM overtime_entry e WHERE e.member_id=? AND NOT EXISTS(SELECT 1 FROM overtime_request r WHERE r.entry_id=e.id AND r.status='APPROVED')",Double.class,id)+db.queryForObject("SELECT COALESCE(SUM(earned_hours),0) FROM overtime_snapshot WHERE member_id=?",Double.class,id);

@@ -52,7 +52,7 @@ final class LocalAdminRecovery {
     String url="jdbc:h2:file:"+path.substring(0,path.length()-6)+";IFEXISTS=TRUE;AUTO_SERVER=FALSE;TRACE_LEVEL_FILE=0;TRACE_LEVEL_SYSTEM_OUT=0";
     // IFEXISTS prevents accidental new databases; H2's file lock rejects a running service.
     try (var connection=DriverManager.getConnection(url,"sa","")) {
-      try(var query=connection.prepareStatement("SELECT password_hash FROM app_user WHERE username=? AND role='ADMIN' AND active=TRUE")) {
+      try(var query=connection.prepareStatement("SELECT password_hash FROM app_user WHERE username=? AND role='ADMIN' AND active=true")) {
         query.setString(1,username);
         try(var row=query.executeQuery()) {
           if(!row.next()) throw new IllegalArgumentException("Etkin yönetici bulunamadı.");
@@ -68,7 +68,7 @@ final class LocalAdminRecovery {
       if(!Files.isRegularFile(backup) || Files.size(backup)==0) throw new IllegalStateException("Yedek oluşturulamadı.");
       connection.setAutoCommit(false);
       try {
-        try(var statement=connection.prepareStatement("UPDATE app_user SET password_hash=?,session_version=session_version+1 WHERE username=? AND role='ADMIN' AND active=TRUE")) {
+        try(var statement=connection.prepareStatement("UPDATE app_user SET password_hash=?,session_version=session_version+1 WHERE username=? AND role='ADMIN' AND active=true")) {
           statement.setString(1,new BCryptPasswordEncoder().encode(CharBuffer.wrap(password))); statement.setString(2,username);
           if(statement.executeUpdate()!=1) throw new IllegalStateException("Yönetici değiştirilemedi.");
         }

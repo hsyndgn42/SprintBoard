@@ -25,7 +25,7 @@ public class SlackReceiptService {
  public Map<String,Object> status(){
   var c=configs.load("","");String filter=" WHERE team_id=? AND channel_id IN (?,?,?) AND state='PENDING'";
   int pending=db.queryForObject("SELECT COUNT(*) FROM slack_receipt_reaction"+filter,Integer.class,c.team(),c.channel(),c.overtimeChannel(),c.backlogChannel());
-  int failed=db.queryForObject("SELECT COUNT(*) FROM slack_receipt_reaction"+filter+" AND last_error<>''",Integer.class,c.team(),c.channel(),c.overtimeChannel(),c.backlogChannel());
+  int failed=db.queryForObject("SELECT COUNT(*) FROM slack_receipt_reaction"+filter+" AND LENGTH(last_error)>0",Integer.class,c.team(),c.channel(),c.overtimeChannel(),c.backlogChannel());
   return Map.of("receiptPending",pending,"receiptError",failed>0?WARNING:"");
  }
  void safeTick(){try{tick();}catch(Exception ignored){nextAttempt=System.currentTimeMillis()+60000;}}
@@ -34,7 +34,7 @@ public class SlackReceiptService {
   boolean changed=c.version()!=version;
   if(changed){version=c.version();verifiedTeam="";nextAttempt=0;}
   long now=System.currentTimeMillis();if(now<nextAttempt)return;
-  var rows=db.queryForList("SELECT * FROM slack_receipt_reaction WHERE state='PENDING' AND team_id=? AND channel_id IN (?,?,?) AND (next_attempt<=? OR ?) ORDER BY next_attempt,created_at,source_key LIMIT 1",c.team(),c.channel(),c.overtimeChannel(),c.backlogChannel(),now,changed);
+  var rows=db.queryForList("SELECT * FROM slack_receipt_reaction WHERE state='PENDING' AND team_id=? AND channel_id IN (?,?,?) AND (next_attempt<=? OR ?='Y') ORDER BY next_attempt,created_at,source_key FETCH FIRST 1 ROWS ONLY",c.team(),c.channel(),c.overtimeChannel(),c.backlogChannel(),now,changed?"Y":"N");
   if(rows.isEmpty())return;
   var row=rows.getFirst();String key=row.get("SOURCE_KEY").toString();
   try{

@@ -21,7 +21,7 @@ public class SlackHistoryService {
  }
  static Map<String,String> channels(SlackConfigStore.Config c){var m=new LinkedHashMap<String,String>();if(!c.channel().isBlank())m.put("DEFECT",c.channel());if(!c.overtimeChannel().isBlank())m.put("OVERTIME",c.overtimeChannel());if(!c.backlogChannel().isBlank())m.put("BACKLOG",c.backlogChannel());return m;}
  private String scope(SlackConfigStore.Config c,String kind,String channel){return c.team()+":"+channel+":"+kind;}
- public Map<String,Object> status(){return Map.of("workerEnabled",enabled,"listening",configs.load("","").enabled(),"initialLookbackDays",7,"history",db.queryForList("SELECT id,channel_id,kind,source,state,scanned,matched,message,oldest,latest,created_at,updated_at FROM slack_history_job ORDER BY created_at DESC,id DESC LIMIT 12"));}
+ public Map<String,Object> status(){return Map.of("workerEnabled",enabled,"listening",configs.load("","").enabled(),"initialLookbackDays",7,"history",db.queryForList("SELECT id,channel_id,kind,source,state,scanned,matched,message,oldest,latest,created_at,updated_at FROM slack_history_job ORDER BY created_at DESC,id DESC FETCH FIRST 12 ROWS ONLY"));}
  public synchronized Map<String,Object> scan(Map<String,Object> input,String actor){
   var c=configs.load("","");if(!c.enabled()||c.bot().isBlank())throw new IllegalArgumentException("Önce Slack ayarlarını kaydedip dinlemeyi başlatın.");
   LocalDate from,to;try{from=LocalDate.parse(Objects.toString(input.get("from"),""));to=LocalDate.parse(Objects.toString(input.get("to"),""));}catch(Exception e){throw new IllegalArgumentException("Başlangıç ve bitiş tarihlerini seçin.");}
@@ -50,7 +50,7 @@ public class SlackHistoryService {
    if(from.plusSeconds(240).isAfter(now))continue;
    insert("auto:"+UUID.randomUUID(),c,e.getKey(),e.getValue(),"AUTO",ts(from),ts(now),"scheduler");
   }
-  var rows=db.queryForList("SELECT * FROM slack_history_job WHERE state IN ('PENDING','RETRY') AND next_at<=? ORDER BY next_at,created_at,id LIMIT 1",now.toString());if(rows.isEmpty())return;
+  var rows=db.queryForList("SELECT * FROM slack_history_job WHERE state IN ('PENDING','RETRY') AND next_at<=? ORDER BY next_at,created_at,id FETCH FIRST 1 ROWS ONLY",now.toString());if(rows.isEmpty())return;
   var job=rows.getFirst();String id=job.get("ID").toString();nextCall=now.plusSeconds(65);
   try{
    String token=configs.decrypt(c.bot());var auth=transport.call("auth.test",token,Map.of());
@@ -67,7 +67,7 @@ public class SlackHistoryService {
    String cursor=result.path("response_metadata").path("next_cursor").asText();boolean more=result.path("has_more").asBoolean()||!cursor.isBlank();
    if(more&&cursor.isBlank()&&minimum.equals(job.get("PAGE_LATEST")))throw new IllegalStateException("Geçmiş taraması ilerlemedi; yeniden denenecek.");
    // All accepts have committed. Persist checkpoint before completion: a crash only replays this window.
-   if(!more&&"AUTO".equals(job.get("SOURCE")))db.update("MERGE INTO slack_history_checkpoint(scope_key,completed_until) KEY(scope_key) VALUES(?,?)",job.get("SCOPE_KEY"),job.get("LATEST"));
+   if(!more&&"AUTO".equals(job.get("SOURCE")))Sql.upsert(db,"slack_history_checkpoint","scope_key","completed_until",job.get("SCOPE_KEY"),job.get("LATEST"));
    db.update("UPDATE slack_history_job SET state=?,page_cursor=?,page_latest=?,scanned=scanned+?,matched=matched+?,message='',updated_at=?,next_at=? WHERE id=?",more?"PENDING":"SUCCESS",cursor,cursor.isBlank()?minimum:job.get("PAGE_LATEST"),result.path("messages").size(),matched,now.toString(),now.plusSeconds(65).toString(),id);
    db.update("DELETE FROM slack_history_job WHERE state IN ('SUCCESS','CANCELLED') AND updated_at<?",now.minus(Duration.ofDays(30)).toString());
   }catch(Exception e){

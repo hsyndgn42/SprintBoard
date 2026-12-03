@@ -35,8 +35,7 @@ public class JiraAssignmentService {
   if(taskId==null||taskId.isBlank())return;
   if(!configs.load().enabled())return;
   if(db.queryForObject("SELECT COUNT(*) FROM sprint_task WHERE id=?",Integer.class,taskId)==0)return;
-  db.update("MERGE INTO jira_task_sync(task_id,state,attempts,last_error,next_attempt_at,updated_at) KEY(task_id) "+
-    "VALUES(?,'PENDING',0,'',NULL,?)",taskId,now());
+  Sql.upsert(db,"jira_task_sync","task_id","state,attempts,last_error,next_attempt_at,updated_at",taskId,"PENDING",0,"",null,now());
  }
 
  /**
@@ -46,7 +45,7 @@ public class JiraAssignmentService {
   */
  public int retryFailed(){
   return db.update("UPDATE jira_task_sync SET state='PENDING',attempts=0,next_attempt_at=NULL,updated_at=? "+
-    "WHERE state='FAILED' OR (state='DONE' AND last_error<>'')",now());
+    "WHERE state='FAILED' OR (state='DONE' AND LENGTH(last_error)>0)",now());
  }
 
  /** A renamed or newly mapped Jira account changes the owner of everything this person is on. */
@@ -62,7 +61,7 @@ public class JiraAssignmentService {
  public boolean syncNext(){
   var config=configs.load();
   if(!config.enabled())return false;
-  var due=db.queryForList("SELECT task_id,attempts,assignee,adopted FROM jira_task_sync WHERE state='PENDING' AND (next_attempt_at IS NULL OR next_attempt_at<=?) ORDER BY updated_at LIMIT 1",now());
+  var due=db.queryForList("SELECT task_id,attempts,assignee,adopted FROM jira_task_sync WHERE state='PENDING' AND (next_attempt_at IS NULL OR next_attempt_at<=?) ORDER BY updated_at FETCH FIRST 1 ROWS ONLY",now());
   if(due.isEmpty())return false;
   var row=due.getFirst();
   String taskId=String.valueOf(row.get("TASK_ID"));
@@ -101,7 +100,7 @@ public class JiraAssignmentService {
 
   var assigned=db.queryForList("""
     SELECT a.member_id,a.estimated_hours,m.name,m.jira_username FROM assignment a JOIN member m ON m.id=a.member_id
-    WHERE a.task_id=? AND a.support_only=FALSE ORDER BY a.estimated_hours DESC,m.name""",taskId);
+    WHERE a.task_id=? AND a.support_only=false ORDER BY a.estimated_hours DESC,m.name""",taskId);
   var usable=new ArrayList<Map<String,Object>>();
   var unmapped=new ArrayList<String>();
   for(var person:assigned){
@@ -280,7 +279,7 @@ public class JiraAssignmentService {
   }catch(JiraTransport.Rejected unsearchable){
    // A board without search permission must not stop the rest; worst case a duplicate appears.
   }
-  db.update("UPDATE jira_task_sync SET adopted=TRUE,attempts=0,last_error=?,next_attempt_at=NULL,updated_at=? WHERE task_id=?",
+  db.update("UPDATE jira_task_sync SET adopted=true,attempts=0,last_error=?,next_attempt_at=NULL,updated_at=? WHERE task_id=?",
     claimed==0?note:join(note,claimed+" mevcut alt görev devralındı."),now(),taskId);
  }
 
