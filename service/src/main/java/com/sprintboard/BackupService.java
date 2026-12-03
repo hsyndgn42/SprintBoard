@@ -394,7 +394,8 @@ public class BackupService {
           Column column = columns.get(i); JsonNode value = row.get(column.name());
           if (value.isNull() || table.equals("backlog_item") && column.name().equals("repeat_of_id")) ps.setNull(i+1, column.type());
           else if (value.isBoolean()) ps.setBoolean(i+1, value.booleanValue());
-          else ps.setObject(i+1, value.isNumber() ? value.numberValue() : value.textValue(), column.type());
+          else if (value.isNumber()) ps.setObject(i+1, value.numberValue());
+          else ps.setString(i+1, value.textValue());
         }
       });
     }
