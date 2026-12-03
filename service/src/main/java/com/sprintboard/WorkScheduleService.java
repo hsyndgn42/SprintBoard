@@ -24,8 +24,10 @@ public class WorkScheduleService {
     if(days.isEmpty())throw new IllegalArgumentException("En az bir çalışma günü seçin.");Collections.sort(days);return new Policy(hours,List.copyOf(days));
   }
   private Policy decode(String value){try{return parse(mapper.readTree(value));}catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalArgumentException("Çalışma düzeni okunamadı.",e);}}
-  public Policy at(LocalDate date){var rows=jdbc.queryForList("SELECT setting_value FROM product_setting WHERE setting_key LIKE 'work_schedule:%' AND setting_key<=? ORDER BY setting_key DESC FETCH FIRST 1 ROWS ONLY",String.class,DATED+date);return rows.isEmpty()?legacy():decode(rows.getFirst());}
-  public Policy forSprint(String id){var rows=jdbc.queryForList("SELECT setting_value FROM product_setting WHERE setting_key=?",String.class,SPRINT+id);return rows.isEmpty()?legacy():decode(rows.getFirst());}
+  public Policy at(LocalDate date){return RequestMemo.get("ws:at:"+date,()->load(date));}
+  private Policy load(LocalDate date){var rows=jdbc.queryForList("SELECT setting_value FROM product_setting WHERE setting_key LIKE 'work_schedule:%' AND setting_key<=? ORDER BY setting_key DESC FETCH FIRST 1 ROWS ONLY",String.class,DATED+date);return rows.isEmpty()?legacy():decode(rows.getFirst());}
+  public Policy forSprint(String id){return RequestMemo.get("ws:sprint:"+id,()->loadSprint(id));}
+  private Policy loadSprint(String id){var rows=jdbc.queryForList("SELECT setting_value FROM product_setting WHERE setting_key=?",String.class,SPRINT+id);return rows.isEmpty()?legacy():decode(rows.getFirst());}
   public void capture(String id,LocalDate start){write(SPRINT+id,at(start));}
   private void write(String key,Policy p){try{Sql.upsert(jdbc,"product_setting","setting_key","setting_value",key,mapper.writeValueAsString(p));}catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalArgumentException("Çalışma düzeni kaydedilemedi.",e);}}
   public String teamName(){var rows=jdbc.queryForList("SELECT setting_value FROM product_setting WHERE setting_key='team_name'",String.class);return rows.isEmpty()?"VibeCraft Team":rows.getFirst();}

@@ -26,7 +26,11 @@ public class SprintFlowService {
     }
     for(var t:tasks){t.put("blocker",blocker(t.get("id").toString()));t.put("scopeOrder",order.getOrDefault(t.get("id"),0));var addition=additions.get(t.get("id"));if(addition!=null){t.put("emergency",Boolean.TRUE.equals(addition.get("emergency")));t.put("addedDuringSprint",true);}}
   }
-  public Map<String,Object> blocker(String task){var rows=jdbc.query("SELECT * FROM task_blocker WHERE task_id=?",(r,i)->map("blocked",r.getBoolean("blocked"),"reason",r.getString("reason"),"updatedAt",r.getString("updated_at"),"version",r.getInt("version")),task);return rows.isEmpty()?map("blocked",false,"reason","","updatedAt",null,"version",0):rows.getFirst();}
+  public Map<String,Object> blocker(String task){if(!RequestMemo.active())return loadBlocker(task);
+    // The whole table is read once per page request; task-by-task reads were hundreds of round trips.
+    Map<String,Map<String,Object>> all=RequestMemo.get("bl:all",()->{var m=new HashMap<String,Map<String,Object>>();jdbc.query("SELECT * FROM task_blocker",r->{m.put(r.getString("task_id"),map("blocked",r.getBoolean("blocked"),"reason",r.getString("reason"),"updatedAt",r.getString("updated_at"),"version",r.getInt("version")));});return m;});
+    var row=all.get(task);return row==null?map("blocked",false,"reason","","updatedAt",null,"version",0):new LinkedHashMap<>(row);}
+  private Map<String,Object> loadBlocker(String task){var rows=jdbc.query("SELECT * FROM task_blocker WHERE task_id=?",(r,i)->map("blocked",r.getBoolean("blocked"),"reason",r.getString("reason"),"updatedAt",r.getString("updated_at"),"version",r.getInt("version")),task);return rows.isEmpty()?map("blocked",false,"reason","","updatedAt",null,"version",0):rows.getFirst();}
   public void begin(String sprint,List<Map<String,Object>> tasks,boolean starting){
     if(jdbc.queryForObject("SELECT COUNT(*) FROM sprint_flow WHERE sprint_id=?",Integer.class,sprint)>0)return;
     jdbc.update("INSERT INTO sprint_flow(sprint_id,origin,tracked_at,baseline_json,version) VALUES (?,?,?,?,0)",sprint,starting?"START":"OBSERVED",Instant.now().toString(),json(tasks));

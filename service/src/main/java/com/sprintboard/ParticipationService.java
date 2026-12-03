@@ -13,7 +13,8 @@ public class ParticipationService {
  private final JdbcTemplate j; private final ObjectMapper m;
  public ParticipationService(JdbcTemplate j,ObjectMapper m){this.j=j;this.m=m;}
  public record Period(String joinedOn,String leftOn,boolean closed){}
- public List<Period> periods(String id){return j.query("SELECT joined_on,left_on,closed FROM member_participation WHERE member_id=? ORDER BY joined_on NULLS FIRST,id",(rs,n)->new Period(rs.getString(1),rs.getString(2),rs.getBoolean(3)),id);}
+ public List<Period> periods(String id){return RequestMemo.get("pp:"+id,()->loadPeriods(id));}
+ private List<Period> loadPeriods(String id){return j.query("SELECT joined_on,left_on,closed FROM member_participation WHERE member_id=? ORDER BY joined_on NULLS FIRST,id",(rs,n)->new Period(rs.getString(1),rs.getString(2),rs.getBoolean(3)),id);}
  public static boolean includes(Period p,LocalDate d){return (p.joinedOn()==null||!d.isBefore(LocalDate.parse(p.joinedOn())))&&(p.leftOn()!=null?!d.isAfter(LocalDate.parse(p.leftOn())):!p.closed());}
  public boolean at(String id,LocalDate d){return periods(id).stream().anyMatch(p->includes(p,d));}
  private String version(Object value){try{return HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(m.writeValueAsBytes(value)));}catch(Exception e){throw new IllegalStateException(e);}}
@@ -61,10 +62,10 @@ public class ParticipationService {
   }
  }
  public List<LocalDate> days(String sprint,String member,LocalDate start,LocalDate end,Map<String,Object> legacy){
-  var rows=j.queryForList("SELECT days_json FROM sprint_member_presence WHERE sprint_id=? AND member_id=?",String.class,sprint,member);
+  var rows=RequestMemo.get("pr:"+sprint+":"+member,()->j.queryForList("SELECT days_json FROM sprint_member_presence WHERE sprint_id=? AND member_id=?",String.class,sprint,member));
   if(!rows.isEmpty())try{List<LocalDate> result=new ArrayList<>();for(var n:m.readTree(rows.getFirst()))result.add(LocalDate.parse(n.asText()));return result;}catch(Exception e){throw new IllegalStateException(e);}
   // Existing sprints retain the legacy boundaries. New people do not silently enter a captured sprint.
-  if(j.queryForObject("SELECT COUNT(*) FROM sprint_member_presence WHERE sprint_id=?",Integer.class,sprint)>0)return List.of();
+  if(RequestMemo.get("prc:"+sprint,()->j.queryForObject("SELECT COUNT(*) FROM sprint_member_presence WHERE sprint_id=?",Integer.class,sprint))>0)return List.of();
   String joined=(String)legacy.get("joinedOn"),left=(String)legacy.get("leftOn");
   return start.datesUntil(end.plusDays(1)).filter(d->(joined==null||!d.isBefore(LocalDate.parse(joined)))&&(left==null||!d.isAfter(LocalDate.parse(left)))).toList();
  }

@@ -146,6 +146,10 @@ public class WorkspaceService {
         "status", rs.getString("status"), "statusNote", rs.getString("status_note"),
         "estimatedHours", rs.getDouble("estimated_hours"), "remainingHours", rs.getDouble("remaining_hours"),
         "storyPoints", nullableDouble(rs, "story_points"), "size", rs.getString("size_code"), "externalId", rs.getString("external_id")), id);
+    // One query for the whole sprint instead of one per task: each round trip to a remote database is costly.
+    Map<Object, List<Map<String, Object>>> assignmentsByTask = new HashMap<>();
+    jdbc.query("SELECT a.task_id,a.member_id,m.name,a.estimated_hours,a.support_only FROM assignment a JOIN sprint_task t ON t.id=a.task_id LEFT JOIN member m ON m.id=a.member_id WHERE t.sprint_id=? ORDER BY a.member_id",
+        rs -> { assignmentsByTask.computeIfAbsent(rs.getString("task_id"), k -> new ArrayList<>()).add(map("memberId", rs.getString("member_id"), "memberName", rs.getString("name"), "estimatedHours", rs.getDouble("estimated_hours"), "supportOnly", rs.getBoolean("support_only"))); }, id);
     for (Map<String, Object> task : tasks) {
       if ("LEAVE".equals(task.get("workKind")) && String.valueOf(task.get("externalId")).startsWith("BAU-AUTO:")) {
         task.put("assignments", jdbc.query("""
@@ -154,8 +158,7 @@ public class WorkspaceService {
             """, (rs, row) -> map("memberId", rs.getString("member_id"), "memberName", rs.getString("name"),
                 "estimatedHours", 0, "supportOnly", true, "leaveDays", rs.getDouble("leave_days")), id));
       } else {
-        task.put("assignments", jdbc.query("SELECT a.member_id,m.name,a.estimated_hours,a.support_only FROM assignment a LEFT JOIN member m ON m.id=a.member_id WHERE a.task_id=? ORDER BY a.member_id",
-            (rs, row) -> map("memberId", rs.getString("member_id"), "memberName", rs.getString("name"), "estimatedHours", rs.getDouble("estimated_hours"), "supportOnly", rs.getBoolean("support_only")), task.get("id")));
+        task.put("assignments", assignmentsByTask.getOrDefault(task.get("id"), new ArrayList<>()));
       }
     }
     for(var task:tasks)if("LEAVE".equals(task.get("workKind"))){for(var a:(List<Map<String,Object>>)task.get("assignments"))a.put("hoursPerDay",memberCapacity.forSprint(id,(String)a.get("memberId"),schedules.forSprint(id).hoursPerDay()).hoursPerDay());}
