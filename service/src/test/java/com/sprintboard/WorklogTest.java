@@ -51,9 +51,10 @@ class WorklogTest {
     mvc.perform(body(post("/api/admin/users"), admin, Map.of("username","ali","password",PASS))).andExpect(status().isCreated());
     mvc.perform(body(put("/api/admin/users/ali/member"), admin, Map.of("memberId","wl-member"))).andExpect(status().isOk());
     user = login("ali");
-    var me = mapper.createObjectNode().put("name","ali.j").put("displayName","Ali");
+    var me = mapper.createObjectNode().put("name","ali.j").put("key","JIRAUSER7").put("displayName","Ali");
     when(transport.get(eq(BASE), eq("tok-ali"), eq("/rest/api/2/myself"), any())).thenReturn(me);
     when(transport.get(eq(BASE), eq("tok-x"), eq("/rest/api/2/myself"), any())).thenReturn(mapper.createObjectNode().put("name","veli.j"));
+    when(transport.get(eq(BASE), any(), startsWith("/rest/api/2/issue/"), any())).thenAnswer(call -> mapper.createObjectNode().put("id", "5" + call.getArgument(2, String.class).replaceAll(".*-", "")));
   }
 
   void task(String id, String title, String category, String subtype, String status, double hours, String key) {
@@ -105,12 +106,13 @@ class WorklogTest {
     mvc.perform(body(post("/api/self/worklog/submit"), user, Map.of("sprintId","wl-sprint"))).andExpect(status().isBadRequest());
     assertEquals(0.0, plan().path("plannedHours").asDouble());
 
-    when(transport.post(eq(BASE), eq("tok-ali"), anyString(), any())).thenReturn(mapper.createObjectNode().put("id","901"));
+    when(transport.post(eq(BASE), eq("tok-ali"), anyString(), any())).thenReturn(mapper.createArrayNode().add(mapper.createObjectNode().put("tempoWorklogId",901)));
     while (worklog.sendNext()) { }
     var path = ArgumentCaptor.forClass(String.class); var sent = ArgumentCaptor.forClass(JsonNode.class);
     verify(transport, times(queued)).post(eq(BASE), eq("tok-ali"), path.capture(), sent.capture());
-    assertTrue(path.getAllValues().contains("/rest/api/2/issue/VB-11/worklog"));
-    assertTrue(sent.getAllValues().stream().anyMatch(b -> b.path("started").asText().equals("2026-11-02T09:00:00.000+0300")));
+    assertTrue(path.getAllValues().stream().allMatch(WorklogService.TEMPO::equals));
+    assertTrue(sent.getAllValues().stream().allMatch(b -> b.path("worker").asText().equals("JIRAUSER7")));
+    assertTrue(sent.getAllValues().stream().anyMatch(b -> b.path("originTaskId").asLong() == 511 && b.path("started").asText().equals("2026-11-02")));
     assertEquals(queued, db.queryForObject("SELECT COUNT(*) FROM worklog_entry WHERE status='SENT' AND jira_worklog_id='901'", Integer.class));
   }
 

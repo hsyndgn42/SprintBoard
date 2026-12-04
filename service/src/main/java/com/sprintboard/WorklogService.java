@@ -2,7 +2,6 @@ package com.sprintboard;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.*;
-import java.time.format.DateTimeFormatter;
 import java.util.*;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -26,13 +25,16 @@ import org.springframework.web.server.ResponseStatusException;
  * the button twice only adds what is missing.
  *
  * Sending happens in the background, one request per tick, because Jira allows about one request a
- * second and a sprint can need dozens of worklogs.
+ * second and a sprint can need dozens of worklogs. Worklogs go through Tempo rather than Jira's own
+ * worklog API, because the Jira API refuses past days and closed issues that Tempo still accepts.
  */
 @Service
 public class WorklogService {
-  private static final ZoneId ZONE = ZoneId.of("Europe/Istanbul");
-  private static final DateTimeFormatter STARTED = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSZ");
   private static final Duration STUCK = Duration.ofMinutes(10);
+  static final String TEMPO = "/rest/tempo-timesheets/4/worklogs", TEMPO_V3 = "/rest/tempo-timesheets/3/worklogs";
+  // Both lookups are stable, so caching them halves the requests spent per worklog.
+  private final Map<String, String> workerKeys = new java.util.concurrent.ConcurrentHashMap<>();
+  private final Map<String, Long> issueIds = new java.util.concurrent.ConcurrentHashMap<>();
 
   private final JdbcTemplate db; private final ObjectMapper mapper; private final JiraConfigStore configs;
   private final JiraSecretVault vault; private final JiraTransport transport; private final CollaborationService people;
@@ -262,12 +264,25 @@ public class WorklogService {
     var tokens = db.queryForList("SELECT token_secret FROM user_jira_token WHERE username=?", String.class, user);
     if (tokens.isEmpty()) { failUser(user, "Kişisel Jira tokenı yok; Worklog ekranından kaydedip tekrar deneyin."); return true; }
     try {
+      String base = baseUrl(), token = vault.decrypt(tokens.getFirst()), day = date(row.get("WORK_DAY")).toString();
       var body = mapper.createObjectNode();
-      body.put("started", date(row.get("WORK_DAY")).atTime(9, 0).atZone(ZONE).format(STARTED));
+      body.put("worker", workerKey(base, token, user));
+      // Tempo wants the numeric issue id; the key makes its server answer 500.
+      body.put("originTaskId", issueId(base, token, row.get("ISSUE_KEY").toString()));
+      body.put("started", day);
+      body.put("endDate", day);
       body.put("timeSpentSeconds", Math.round(((Number) row.get("HOURS")).doubleValue() * 3600));
       body.put("comment", "SprintBoard: " + cut(Objects.toString(row.get("TASK_TITLE"), ""), 200));
-      var result = transport.post(baseUrl(), vault.decrypt(tokens.getFirst()), "/rest/api/2/issue/" + row.get("ISSUE_KEY") + "/worklog", body);
-      db.update("UPDATE worklog_entry SET status='SENT',jira_worklog_id=?,sent_at=?,last_error=NULL WHERE id=?", result.path("id").asText(""), clock.instant().toString(), id);
+      com.fasterxml.jackson.databind.JsonNode result;
+      try { result = transport.post(base, token, TEMPO, body); }
+      catch (JiraTransport.Rejected notThere) {
+        // Older Tempo servers only expose v3.
+        if (!Objects.toString(notThere.getMessage(), "").contains("bulunamadı")) throw notThere;
+        result = transport.post(base, token, TEMPO_V3, body);
+      }
+      var created = result.isArray() && !result.isEmpty() ? result.get(0) : result;
+      String worklogId = created.path("tempoWorklogId").asText(created.path("id").asText(""));
+      db.update("UPDATE worklog_entry SET status='SENT',jira_worklog_id=?,sent_at=?,last_error=NULL WHERE id=?", worklogId, clock.instant().toString(), id);
     } catch (JiraTransport.RateLimited wait) {
       db.update("UPDATE worklog_entry SET status='PENDING' WHERE id=?", id);
     } catch (RuntimeException failure) {
@@ -281,6 +296,24 @@ public class WorklogService {
       else db.update("UPDATE worklog_entry SET status='FAILED',last_error=? WHERE id=?", cut(message, 900), id);
     }
     return true;
+  }
+  /** Tempo names the worker by Jira user key, which differs from the login name on newer servers. */
+  private String workerKey(String base, String token, String user) {
+    var cached = workerKeys.get(user);
+    if (cached != null) return cached;
+    var me = transport.get(base, token, "/rest/api/2/myself", Map.of());
+    String key = me.path("key").asText(me.path("name").asText(""));
+    if (key.isBlank()) throw new IllegalStateException("Jira kullanıcı anahtarı okunamadı.");
+    workerKeys.put(user, key);
+    return key;
+  }
+  private long issueId(String base, String token, String issueKey) {
+    var cached = issueIds.get(issueKey);
+    if (cached != null) return cached;
+    long id = transport.get(base, token, "/rest/api/2/issue/" + issueKey, Map.of("fields", "summary")).path("id").asLong(0);
+    if (id <= 0) throw new IllegalStateException(issueKey + " için Jira iş numarası okunamadı.");
+    issueIds.put(issueKey, id);
+    return id;
   }
   private void failUser(String user, String message) {
     db.update("UPDATE worklog_entry SET status='FAILED',last_error=? WHERE username=? AND status IN ('PENDING','SENDING')", message, user);

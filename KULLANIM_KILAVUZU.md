@@ -308,7 +308,7 @@ Mesai kaydında görev seçildiğinde görevin o andaki Roadmap bağlantısı sa
 
 ### Kişisel token
 
-Jira’nın worklog’u token sahibinin adına yazdığı için herkes kendi tokenını kullanır. Jira’da profil → **Personal Access Tokens** bölümünden token oluşturun, **Worklog → Jira tokenı** alanına yapıştırıp **Tokenı kaydet** seçin. Uygulama tokenın kime ait olduğunu Jira’ya sorar; takım üyenizdeki Jira kullanıcı adıyla eşleşmezse kaydetmez. Token şifreli saklanır, ekrana geri gelmez. Süresi dolunca yeni tokenı aynı alana yapıştırıp **Tokenı yenile** seçin.
+Jira’nın worklog’u token sahibinin adına yazdığı için herkes kendi tokenını kullanır; Tempo da kaydı aynı token ile sizin adınıza açar. Jira’da profil → **Personal Access Tokens** bölümünden token oluşturun, **Worklog → Jira tokenı** alanına yapıştırıp **Tokenı kaydet** seçin. Uygulama tokenın kime ait olduğunu Jira’ya sorar; takım üyenizdeki Jira kullanıcı adıyla eşleşmezse kaydetmez. Token şifreli saklanır, ekrana geri gelmez. Süresi dolunca yeni tokenı aynı alana yapıştırıp **Tokenı yenile** seçin.
 
 ### Worklog girme
 
@@ -316,7 +316,7 @@ Jira’nın worklog’u token sahibinin adına yazdığı için herkes kendi tok
 2. Çalışma günleri sprintin ilk gününden son gününe kadardır; hafta sonu, resmi tatil ve tarihli izinleriniz düşülür. Her gün çalışma takvimindeki gün uzunluğuna kadar doldurulur.
 3. BAU işleri (toplantı, destek vb.) her güne eşit yayılır. Diğer işler sırayla yerleşir: biten işler önce, sonra devam edenler ve yapılacaklar. Bir güne sığmayan iş ertesi güne devam eder.
 4. Saat kaynağı işteki atama eforunuzdur. Worklog, işin size ait Jira alt görevine; alt görev yoksa PBI’ya yazılır. Jira kaydı olmayan işler uyarı olarak listelenir ve gönderilmez. Sprinte sığmayan saatler de uyarıyla gösterilir.
-5. **Worklog gir** seçin. Kayıtlar sıraya alınır ve arka planda yaklaşık saniyede bir gönderilir; ekrandaki sayaçlar ilerlemeyi gösterir.
+5. **Worklog gir** seçin. Kayıtlar sıraya alınır ve arka planda yaklaşık saniyede bir Tempo’ya gönderilir; ekrandaki sayaçlar ilerlemeyi gösterir. Tempo, Jira’nın kendi worklog ekranından farklı olarak geçmiş günlere ve kapanmış işlere de kayıt kabul eder.
 
 Sprint başında bir kez göndermeniz yeterlidir. Sonradan efor artar veya yeni iş atanırsa tekrar **Worklog gir** dediğinizde yalnız eksik saatler eklenir; gönderilmiş veya sıradaki saatler tekrar gönderilmez. Hatalı kayıtlar **Hatalıları tekrar dene** ile yeniden gönderilir veya **Gönderilmeyenleri iptal et** ile silinir. Jira’ya ulaşmış worklog’lar buradan geri alınmaz; gerekirse Jira’da düzeltin.
 
