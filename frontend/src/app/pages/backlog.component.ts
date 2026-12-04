@@ -2,6 +2,7 @@ import {WorkItemActionComponent} from './work-item-action.component';
 import {BacklogWikiComponent} from './backlog-wiki.component';
 import {BacklogHistoryComponent} from './backlog-history.component';
 import {SlackInboxComponent} from './slack-inbox.component';
+import {JiraDefectInboxComponent} from './jira-defect-inbox.component';
 import {SlackBacklogInboxComponent} from './slack-backlog-inbox.component';
 import {FoldDirective} from '../fold.directive';
 import {BACKLOG_VIEWS,matchesBacklogView} from './backlog-view.model';
@@ -24,11 +25,11 @@ import { readFilters, writeFilters } from '../shared/filter-memory';
 
 @Component({
   standalone: true,
-  imports: [BacklogWikiComponent,WorkItemActionComponent,SlackInboxComponent,SlackBacklogInboxComponent,FoldDirective, BacklogHistoryComponent, ModalAccessibilityDirective, FormsModule, RouterLink, SprintAddDialogComponent, BacklogRepeatDialogComponent, DefectFieldsComponent, SbStateComponent, SbRowActionsComponent],
+  imports: [BacklogWikiComponent,WorkItemActionComponent,SlackInboxComponent,JiraDefectInboxComponent,SlackBacklogInboxComponent,FoldDirective, BacklogHistoryComponent, ModalAccessibilityDirective, FormsModule, RouterLink, SprintAddDialogComponent, BacklogRepeatDialogComponent, DefectFieldsComponent, SbStateComponent, SbRowActionsComponent],
   template: `
     <div class="page-head"><div><span class="eyebrow">İŞ HAVUZU</span><h1>Backlog</h1><p>İş havuzunu ve sprintlerdeki işleri tek yerden yönetin.</p></div>
       @if (auth.isAdmin()) { <div class="page-actions"><app-backlog-wiki [items]="visible" [scope]="wikiScope" [disabled]="!wikiDataReady" /><button class="btn primary" (click)="openCreate()">+ Yeni iş</button></div> }</div>
-    @if(auth.isAdmin()){@defer(on idle){<app-slack-backlog-inbox (changed)="load()" (openItem)="openSlackItem($event)" /><details appFold class="card card-pad" style="margin-bottom:18px"><summary class="section-head"><div><span class="eyebrow">SLACK · DEFECT</span><h2>Defect bildirimleri</h2></div></summary><app-slack-inbox (changed)="load()" (openItem)="openSlackItem($event)" /></details>}}
+    @if(auth.isAdmin()){@defer(on idle){<app-slack-backlog-inbox (changed)="load()" (openItem)="openSlackItem($event)" /><details appFold class="card card-pad" style="margin-bottom:18px"><summary class="section-head"><div><span class="eyebrow">SLACK · DEFECT</span><h2>Defect bildirimleri</h2></div></summary><app-slack-inbox (changed)="load()" (openItem)="openSlackItem($event)" /></details><details appFold class="card card-pad" style="margin-bottom:18px"><summary class="section-head"><div><span class="eyebrow">JIRA · DEFECT</span><h2>Jira defect'leri</h2></div></summary><app-jira-defect-inbox (changed)="load()" (openItem)="openSlackItem($event)" /></details>}}
     <section class="ui-toolbar backlog-toolbar" aria-label="Backlog filtreleri"><div class="ui-toolbar-head"><h2>İşleri filtrele</h2><button type="button" class="btn small" (click)="clearFilters()">Filtreleri temizle</button></div><div class="form-grid backlog-filters">
       <label class="field">Ara<input type="search" [(ngModel)]="query" (ngModelChange)="resetPage()" placeholder="İş adı veya dış referans"></label>
       <label class="field">Görünüm<select aria-label="Backlog görünümü" [(ngModel)]="filter" (ngModelChange)="resetPage()">@for(view of views;track view.value){<option [value]="view.value">{{view.label}}</option>}</select></label>

@@ -31,6 +31,7 @@ public class SlackPreviewController {
     if(!request.isSecure()&&!java.util.Set.of("127.0.0.1","::1","0:0:0:0:0:0:0:1").contains(request.getRemoteAddr()))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Token girişi için HTTPS veya localhost kullanın.");
     return response(service.start(input));
   }
+  @PutMapping("/defect-channel") public ResponseEntity<?> defectChannel(@RequestBody Map<String,Object> input){return response(service.defectChannel(Boolean.TRUE.equals(input.get("enabled"))));}
   @PostMapping("/stop") public ResponseEntity<?> stop(){return response(service.stop(false));}
   @DeleteMapping("/credentials") public ResponseEntity<?> forget(){return response(service.stop(true));}
   @PostMapping("/parse") public ResponseEntity<?> parse(@RequestBody Map<String,Object> input){

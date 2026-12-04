@@ -18,7 +18,7 @@ class SlackPreviewTest {
   final SlackBacklogService backlog=mock(SlackBacklogService.class);
   final Map<String,Map<String,Object>> received=new LinkedHashMap<>();
   SlackPreviewService create(String bot,String app){
-    var config=mock(SlackConfigStore.class);when(config.load(anyString(),anyString())).thenReturn(new SlackConfigStore.Config("T09TFUVTBQQ","C0C9AFXQB4M",SlackDefectParser.DEFAULT_TEMPLATE,"","",false,0));when(config.save(any(),anyString(),anyString())).thenReturn(1);
+    var config=mock(SlackConfigStore.class);when(config.load(anyString(),anyString())).thenReturn(new SlackConfigStore.Config("T09TFUVTBQQ","C0C9AFXQB4M",SlackDefectParser.DEFAULT_TEMPLATE,"","",false,0));when(config.save(any(),anyString(),anyString())).thenReturn(1);when(config.defectEnabled()).thenReturn(true);
     var inbox=mock(SlackInboxService.class);doAnswer(a->{String key=a.getArgument(2);received.putIfAbsent(key,SlackDefectParser.parse(a.getArgument(4),a.getArgument(5)));return null;}).when(inbox).accept(anyString(),anyString(),anyString(),anyString(),anyString(),anyString(),anyInt());
     return new SlackPreviewService(transport,mapper,"T09TFUVTBQQ","C0C9AFXQB4M",bot,app,config,inbox,overtime,backlog);
   }
@@ -46,6 +46,11 @@ class SlackPreviewTest {
     assertEquals("PROD_DEFECT",SlackDefectParser.parse(TEXT.replace("Tür: TEST","Tür: PROD")).get("taskSubtype"));
     var sat=SlackDefectParser.parse(TEXT.replace("Ortam: UAT","Ortam: sat"));assertEquals(true,sat.get("valid"));assertEquals("SAT",sat.get("environment"));
     assertEquals(false,SlackDefectParser.parse(TEXT.replace("Ortam: UAT","Ortam: ADSAT")).get("valid"));
+  }
+  @Test void aPassiveDefectChannelIgnoresMessagesUntilTurnedBackOn()throws Exception{
+    start();service.defectChannel(false);assertEquals(false,service.status().get("defectEnabled"));
+    transport.send(envelope("T09TFUVTBQQ",event("C0C9AFXQB4M","1792180000.000001",TEXT)));assertTrue(previews().isEmpty());
+    service.defectChannel(true);transport.send(envelope("T09TFUVTBQQ",event("C0C9AFXQB4M","1792180000.000002",TEXT)));waitFor(()->previews().size()==1);
   }
   @Test void channelWorkspaceBotReplyAndDuplicateFilteringBoundedPreview()throws Exception{
     start();String ts="1792180000.000001";

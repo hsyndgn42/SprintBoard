@@ -20,5 +20,9 @@ public class SlackConfigStore {
   if(db.update("UPDATE slack_config SET team_id=?,channel_id=?,template=?,bot_secret=?,app_secret=?,enabled=?,overtime_channel_id=?,backlog_channel_id=?,backlog_template=?,version=version+1 WHERE id=1 AND version=?",c.team(),c.channel(),c.template(),b,a,c.enabled(),c.overtimeChannel(),c.backlogChannel(),c.backlogTemplate(),c.version())!=1)throw new IllegalArgumentException("Slack ayarları değişti; sayfayı yenileyin.");return c.version()+1;
  }
  public void enabled(boolean enabled){db.update("UPDATE slack_config SET enabled=? WHERE id=1",enabled);}
+ /** A passive defect channel keeps its configuration but its messages are not taken in. */
+ public boolean defectEnabled(){var rows=db.queryForList("SELECT defect_enabled FROM slack_config WHERE id=1",Boolean.class);return rows.isEmpty()||!Boolean.FALSE.equals(rows.getFirst());}
+ public void restartHistory(String scope,String ts){Sql.upsert(db,"slack_history_checkpoint","scope_key","completed_until",scope,ts);}
+ public void defectEnabled(boolean enabled){if(db.update("UPDATE slack_config SET defect_enabled=? WHERE id=1",enabled)!=1)throw new IllegalArgumentException("Önce Slack ayarlarını kaydedin.");}
  public void forget(){db.update("UPDATE slack_config SET bot_secret='',app_secret='',enabled=false,version=version+1 WHERE id=1");}
 }

@@ -15,7 +15,7 @@ import org.springframework.stereotype.Service;
 public class SlackPreviewService {
   private final SlackTransport transport;private final ObjectMapper mapper;private String team,channel,template,overtimeChannel;private int version;
   private final SlackConfigStore configs;private final SlackInboxService inbox;private final SlackOvertimeService overtime;private final SlackBacklogService backlog;
-  private String backlogChannel,backlogTemplate;
+  private String backlogChannel,backlogTemplate;private boolean defectEnabled=true;
   private final ScheduledExecutorService executor=Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"slack-preview");t.setDaemon(true);return t;});
   private String botToken,appToken,state="STOPPED",error="",lastReceived="",connectedAt="",credentialSource;
   private boolean desired,connecting,closed;private long generation,nextAttempt,lastFrame,lastPing;private WebSocket socket;
@@ -25,7 +25,7 @@ public class SlackPreviewService {
       @Value("${sprintboard.slack.bot-token:}") String botToken,@Value("${sprintboard.slack.app-token:}") String appToken,SlackConfigStore configs,SlackInboxService inbox,SlackOvertimeService overtime,SlackBacklogService backlog){
     this.transport=transport;this.mapper=mapper;this.configs=configs;this.inbox=inbox;this.overtime=overtime;this.backlog=backlog;
     var stored=configs.load(team,channel);this.team=stored.team();this.channel=stored.channel();this.template=stored.template();this.version=stored.version();this.overtimeChannel=stored.overtimeChannel();this.botToken="";this.appToken="";
-    this.backlogChannel=stored.backlogChannel();this.backlogTemplate=stored.backlogTemplate();
+    this.backlogChannel=stored.backlogChannel();this.backlogTemplate=stored.backlogTemplate();this.defectEnabled=configs.defectEnabled();
     if((!this.team.isBlank()&&!this.team.matches("T[A-Z0-9]{5,30}"))||(!this.channel.isBlank()&&!this.channel.matches("[CG][A-Z0-9]{5,30}")))throw new IllegalArgumentException("Slack workspace/kanal kimliği geçersiz.");
     try{this.botToken=version>0?configs.decrypt(stored.bot()):botToken;this.appToken=version>0?configs.decrypt(stored.app()):appToken;desired=stored.enabled()&&!this.botToken.isBlank()&&!this.appToken.isBlank();}catch(IllegalStateException e){error=e.getMessage();}
     credentialSource=version>0?"DATABASE":botToken.isBlank()&&appToken.isBlank()?"NONE":"ENVIRONMENT";
@@ -35,7 +35,7 @@ public class SlackPreviewService {
   public void ready(){executor.execute(this::tick);}
   public synchronized Map<String,Object> status(){
     // Channel configuration is shared by the single Socket Mode connection.
-    var r=new LinkedHashMap<String,Object>();r.put("mode","ADMIN_APPROVAL");r.put("teamId",team);r.put("channelId",channel);r.put("backlogChannelId",backlogChannel);r.put("backlogTemplate",backlogTemplate);r.put("overtimeChannelId",overtimeChannel);r.put("overtimeTemplate",SlackOvertimeParser.EXAMPLE);r.put("template",template);r.put("version",version);r.put("state",state);r.put("error",error);r.put("botTokenConfigured",!botToken.isBlank());r.put("appTokenConfigured",!appToken.isBlank());r.put("credentialSource",credentialSource);r.put("connectedAt",connectedAt);r.put("lastReceivedAt",lastReceived);return r;
+    var r=new LinkedHashMap<String,Object>();r.put("mode","ADMIN_APPROVAL");r.put("teamId",team);r.put("channelId",channel);r.put("defectEnabled",defectEnabled);r.put("backlogChannelId",backlogChannel);r.put("backlogTemplate",backlogTemplate);r.put("overtimeChannelId",overtimeChannel);r.put("overtimeTemplate",SlackOvertimeParser.EXAMPLE);r.put("template",template);r.put("version",version);r.put("state",state);r.put("error",error);r.put("botTokenConfigured",!botToken.isBlank());r.put("appTokenConfigured",!appToken.isBlank());r.put("credentialSource",credentialSource);r.put("connectedAt",connectedAt);r.put("lastReceivedAt",lastReceived);return r;
   }
   public synchronized Map<String,Object> save(Map<String,Object> input){return configure(input,false);}
   private Map<String,Object> configure(Map<String,Object> input,boolean enable){
@@ -54,6 +54,15 @@ public class SlackPreviewService {
     backlogChannel=nextBacklog;backlogTemplate=nextBacklogTemplate;
     stopInternal();overtimeChannel=nextOvertime;team=nextTeam;channel=nextChannel;template=nextTemplate;version=saved;botToken=bot;appToken=app;credentialSource="DATABASE";state="STOPPED";error="";
     return status();
+  }
+  /**
+   * Turning the channel back on must not pull in what was posted while it was off, so the history
+   * catch-up for the channel restarts from now.
+   */
+  public synchronized Map<String,Object> defectChannel(boolean enabled){
+    configs.defectEnabled(enabled);
+    if(enabled&&!defectEnabled&&!channel.isBlank())configs.restartHistory(team+":"+channel+":DEFECT",SlackHistoryService.ts(Instant.now()));
+    defectEnabled=enabled;return status();
   }
   public synchronized Map<String,Object> parse(String text){return SlackDefectParser.parse(text,template);}
   public synchronized Map<String,Object> start(Map<String,Object> input){
@@ -113,7 +122,7 @@ public class SlackPreviewService {
     if(event.hasNonNull("bot_id")||event.hasNonNull("subtype")||event.hasNonNull("thread_ts"))return;
     String text=event.path("text").asText(),ts=event.path("ts").asText(),user=event.path("user").asText();
     if(!ts.matches("[0-9]{10,16}\\.[0-9]{1,10}")||!user.matches("[UW][A-Z0-9]{5,30}"))return;
-    if(channel.equals(event.path("channel").asText())&&SlackDefectParser.matches(text))inbox.accept(team,channel,ts,user,text,template,version);
+    if(channel.equals(event.path("channel").asText())){if(!defectEnabled||!SlackDefectParser.matches(text))return;inbox.accept(team,channel,ts,user,text,template,version);}
     else if(!overtimeChannel.isBlank()&&overtimeChannel.equals(event.path("channel").asText())&&SlackOvertimeParser.matches(text,overtimeChannel))overtime.accept(team,overtimeChannel,ts,user,text,version);
     else if(!backlogChannel.isBlank()&&backlogChannel.equals(event.path("channel").asText())&&SlackBacklogParser.matches(text,backlogChannel))backlog.accept(team,backlogChannel,ts,user,text,backlogTemplate,version);
     else return;

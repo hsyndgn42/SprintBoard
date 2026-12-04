@@ -19,7 +19,7 @@ public class SlackHistoryService {
  public SlackHistoryService(JdbcTemplate db,SlackConfigStore configs,SlackTransport transport,SlackInboxService defects,SlackOvertimeService overtime,SlackBacklogService backlog,Clock clock,@Value("${sprintboard.slack.worker-enabled:true}") boolean enabled){
   this.db=db;this.configs=configs;this.transport=transport;this.defects=defects;this.overtime=overtime;this.backlog=backlog;this.clock=clock;this.enabled=enabled;
  }
- static Map<String,String> channels(SlackConfigStore.Config c){var m=new LinkedHashMap<String,String>();if(!c.channel().isBlank())m.put("DEFECT",c.channel());if(!c.overtimeChannel().isBlank())m.put("OVERTIME",c.overtimeChannel());if(!c.backlogChannel().isBlank())m.put("BACKLOG",c.backlogChannel());return m;}
+ static Map<String,String> channels(SlackConfigStore.Config c,boolean defectEnabled){var m=new LinkedHashMap<String,String>();if(defectEnabled&&!c.channel().isBlank())m.put("DEFECT",c.channel());if(!c.overtimeChannel().isBlank())m.put("OVERTIME",c.overtimeChannel());if(!c.backlogChannel().isBlank())m.put("BACKLOG",c.backlogChannel());return m;}
  private String scope(SlackConfigStore.Config c,String kind,String channel){return c.team()+":"+channel+":"+kind;}
  public Map<String,Object> status(){return Map.of("workerEnabled",enabled,"listening",configs.load("","").enabled(),"initialLookbackDays",7,"history",db.queryForList("SELECT id,channel_id,kind,source,state,scanned,matched,message,oldest,latest,created_at,updated_at FROM slack_history_job ORDER BY created_at DESC,id DESC FETCH FIRST 12 ROWS ONLY"));}
  public synchronized Map<String,Object> scan(Map<String,Object> input,String actor){
@@ -30,7 +30,7 @@ public class SlackHistoryService {
   String request=Objects.toString(input.get("requestId"),"");try{UUID.fromString(request);}catch(Exception e){throw new IllegalArgumentException("Geçersiz tarama kimliği.");}
   Instant end=to.plusDays(1).atStartOfDay(SlackDigestService.ZONE).toInstant().minusNanos(1000);
   String oldest=ts(from.atStartOfDay(SlackDigestService.ZONE).toInstant());String latest=ts(end.isAfter(clock.instant())?clock.instant():end);
-  for(var entry:channels(c).entrySet())insert("manual:"+request+":"+entry.getKey(),c,entry.getKey(),entry.getValue(),"MANUAL",oldest,latest,actor);
+  for(var entry:channels(c,configs.defectEnabled()).entrySet())insert("manual:"+request+":"+entry.getKey(),c,entry.getKey(),entry.getValue(),"MANUAL",oldest,latest,actor);
   return status();
  }
  private void insert(String id,SlackConfigStore.Config c,String kind,String channel,String source,String from,String to,String actor){
@@ -40,7 +40,7 @@ public class SlackHistoryService {
  @Scheduled(fixedDelay=10000,initialDelay=20000) public void scheduled(){if(enabled)tick();}
  synchronized void tick(){
   var c=configs.load("","");if(!c.enabled()||c.bot().isBlank()||clock.instant().isBefore(nextCall))return;
-  var now=clock.instant();var watched=channels(c);
+  var now=clock.instant();var watched=channels(c,configs.defectEnabled());
   // Never run a queued job for a formerly configured team/channel.
   for(var job:db.queryForList("SELECT id,team_id,channel_id,kind FROM slack_history_job WHERE state IN ('PENDING','RETRY')"))if(!c.team().equals(job.get("TEAM_ID"))||!Objects.equals(watched.get(job.get("KIND")),job.get("CHANNEL_ID")))db.update("UPDATE slack_history_job SET state='CANCELLED',message='Kanal ayarı değişti; tarama durduruldu.',updated_at=? WHERE id=?",now.toString(),job.get("ID"));
   for(var e:watched.entrySet()){
