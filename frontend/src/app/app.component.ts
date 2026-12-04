@@ -29,7 +29,7 @@ import { SbApprovalBellComponent } from './shared/sb-approval-bell.component';
           @for (group of navGroups; track group.title) {
             <div class="nav-group"><div class="nav-caption">{{ group.title }}</div>
               @for (item of group.items; track item.path) {
-                @if ((item.path !== '/settings' || auth.isAdmin()) && !(auth.isTest() && (item.path === '/leaves' || item.path === '/overtime'))) {
+                @if ((item.path !== '/settings' || auth.isAdmin()) && !(auth.isTest() && (item.path === '/leaves' || item.path === '/overtime' || item.path === '/worklog'))) {
                 <a class="nav-link" [routerLink]="item.path" routerLinkActive="active" ariaCurrentWhenActive="page" [routerLinkActiveOptions]="{exact: item.path === '/overview'}" (click)="closeMenu(true)">
                   <span class="nav-icon" aria-hidden="true">{{ item.icon }}</span><span>{{ item.label }}</span>
                 </a>
@@ -88,7 +88,7 @@ export class AppComponent implements OnInit, OnDestroy {
     ] },
     { title: 'EKİP OPERASYONU', items: [
       { path: '/team', label: 'Takım', icon: '●' }, { path: '/leaves', label: 'İzinler', icon: '◷' },
-      { path: '/overtime', label: 'Fazla mesai', icon: '◴' },
+      { path: '/overtime', label: 'Fazla mesai', icon: '◴' }, { path: '/worklog', label: 'Worklog', icon: '⏱' },
     ] },
     { title: 'İÇGÖRÜLER', items: [{ path: '/reports', label: 'Raporlar', icon: '↗' }] },
     { title: 'YÖNETİM', items: [{ path: '/settings', label: 'Ayarlar', icon: '⚙' }] },

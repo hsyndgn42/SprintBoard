@@ -1,0 +1,304 @@
+package com.sprintboard;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.*;
+import java.time.format.DateTimeFormatter;
+import java.util.*;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+
+/**
+ * Fills a person's Jira timesheet for a whole sprint in one go.
+ *
+ * Jira records a worklog under whoever owns the token, so a shared token cannot log time for other
+ * people. Each user therefore stores their own personal token and sends only their own time.
+ *
+ * The plan walks the sprint's working days (no weekends, holidays or the person's leave) and fills
+ * each day up to the working-day length. Routine BAU work such as meetings happens every day, so it
+ * is spread evenly first; other tasks are then laid down one after another, a task that does not fit
+ * a day carrying over to the next. Hours already queued or sent are never planned again, so pressing
+ * the button twice only adds what is missing.
+ *
+ * Sending happens in the background, one request per tick, because Jira allows about one request a
+ * second and a sprint can need dozens of worklogs.
+ */
+@Service
+public class WorklogService {
+  private static final ZoneId ZONE = ZoneId.of("Europe/Istanbul");
+  private static final DateTimeFormatter STARTED = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSZ");
+  private static final Duration STUCK = Duration.ofMinutes(10);
+
+  private final JdbcTemplate db; private final ObjectMapper mapper; private final JiraConfigStore configs;
+  private final JiraSecretVault vault; private final JiraTransport transport; private final CollaborationService people;
+  private final Clock clock; private final boolean enabled;
+
+  public WorklogService(JdbcTemplate db, ObjectMapper mapper, JiraConfigStore configs, JiraSecretVault vault, JiraTransport transport,
+      CollaborationService people, Clock clock, @Value("${sprintboard.jira.worker-enabled:true}") boolean enabled) {
+    this.db = db; this.mapper = mapper; this.configs = configs; this.vault = vault; this.transport = transport;
+    this.people = people; this.clock = clock; this.enabled = enabled;
+  }
+
+  private String baseUrl() {
+    String url = Objects.toString(configs.load().baseUrl(), "");
+    if (url.isBlank()) throw new IllegalArgumentException("Jira adresi tanımlı değil. Yöneticinin Ayarlar → Jira bölümünden adresi girmesi gerekiyor.");
+    return url;
+  }
+  private Map<String, Object> me() {
+    var me = people.identity(TaskActivity.actor());
+    if (me.isEmpty()) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Hesabınız etkin bir takım üyesine bağlı değil. Yöneticiyle görüşün.");
+    return me;
+  }
+
+  // ---- personal token ----
+
+  public Map<String, Object> tokenStatus() {
+    var rows = db.queryForList("SELECT jira_name,display_name,updated_at FROM user_jira_token WHERE username=?", TaskActivity.actor());
+    var out = new LinkedHashMap<String, Object>();
+    out.put("configured", !rows.isEmpty());
+    if (!rows.isEmpty()) {
+      var r = rows.getFirst();
+      out.put("jiraName", Objects.toString(r.get("JIRA_NAME"), "")); out.put("displayName", Objects.toString(r.get("DISPLAY_NAME"), "")); out.put("updatedAt", Objects.toString(r.get("UPDATED_AT"), ""));
+    }
+    return out;
+  }
+
+  @Transactional public Map<String, Object> saveToken(Map<String, Object> input) {
+    String token = Objects.toString(input.get("token"), "").strip();
+    if (token.isEmpty() || token.length() > 500 || token.chars().anyMatch(Character::isWhitespace)) throw new IllegalArgumentException("Geçerli bir Jira kişisel erişim tokenı girin.");
+    var me = me();
+    // Asking Jira who owns the token catches a pasted colleague's token before it logs time in their name.
+    var myself = transport.get(baseUrl(), token, "/rest/api/2/myself", Map.of());
+    String name = myself.path("name").asText(""), display = myself.path("displayName").asText("");
+    if (name.isBlank()) throw new IllegalArgumentException("Jira token sahibini döndürmedi; tokenı kontrol edin.");
+    String expected = Objects.toString(db.queryForObject("SELECT jira_username FROM member WHERE id=?", String.class, me.get("memberId")), "").strip();
+    if (!expected.isEmpty() && !expected.equalsIgnoreCase(name))
+      throw new IllegalArgumentException("Bu token " + name + " kullanıcısına ait; takım üyenizde Jira kullanıcı adı " + expected + " olarak kayıtlı.");
+    String secret = vault.encrypt(token), now = clock.instant().toString(), user = TaskActivity.actor();
+    if (db.update("UPDATE user_jira_token SET token_secret=?,jira_name=?,display_name=?,updated_at=? WHERE username=?", secret, name, display, now, user) == 0)
+      db.update("INSERT INTO user_jira_token(username,token_secret,jira_name,display_name,updated_at) VALUES(?,?,?,?,?)", user, secret, name, display, now);
+    audit(user, "TOKEN_SAVED", Map.of("jiraName", name));
+    return tokenStatus();
+  }
+
+  @Transactional public void deleteToken() {
+    String user = TaskActivity.actor();
+    if (db.update("DELETE FROM user_jira_token WHERE username=?", user) > 0) audit(user, "TOKEN_DELETED", Map.of());
+  }
+
+  // ---- planning ----
+
+  record Task(String id, String title, String issueKey, boolean routine, int remaining) {}
+
+  private static int quarters(double hours) { return (int) Math.round(hours * 4); }
+  private static double hours(int quarters) { return quarters / 4.0; }
+
+  /** The sprint's working days for this person, oldest first. */
+  List<LocalDate> days(String sprintId, String memberId, LocalDate start, LocalDate end) {
+    var schedule = new WorkScheduleService(db, mapper).forSprint(sprintId);
+    var off = new HashSet<LocalDate>();
+    for (var day : db.queryForList("SELECT day_date FROM non_working_day WHERE (member_id IS NULL OR member_id=?) AND day_date BETWEEN ? AND ?", java.sql.Date.class, memberId, java.sql.Date.valueOf(start), java.sql.Date.valueOf(end)))
+      off.add(day.toLocalDate());
+    for (var leave : db.queryForList("SELECT start_on,end_on FROM leave_record WHERE member_id=? AND start_on IS NOT NULL AND end_on IS NOT NULL AND end_on>=? AND start_on<=?", memberId, java.sql.Date.valueOf(start), java.sql.Date.valueOf(end)))
+      for (LocalDate d = date(leave.get("START_ON")); !d.isAfter(date(leave.get("END_ON"))); d = d.plusDays(1)) off.add(d);
+    var days = new ArrayList<LocalDate>();
+    for (LocalDate d = start; !d.isAfter(end); d = d.plusDays(1)) if (schedule.works(d) && !off.contains(d)) days.add(d);
+    return days;
+  }
+  private static LocalDate date(Object value) {
+    if (value instanceof java.sql.Date d) return d.toLocalDate();
+    if (value instanceof java.sql.Timestamp t) return t.toLocalDateTime().toLocalDate();
+    if (value instanceof LocalDateTime t) return t.toLocalDate();
+    return LocalDate.parse(value.toString().substring(0, 10));
+  }
+
+  public Map<String, Object> plan(String sprintId) {
+    var me = me();
+    return plan(sprintId, me.get("memberId").toString());
+  }
+
+  Map<String, Object> plan(String sprintId, String memberId) {
+    var sprints = db.queryForList("SELECT name,start_date,end_date FROM sprint WHERE id=?", sprintId);
+    if (sprints.isEmpty()) throw new IllegalArgumentException("Sprint bulunamadı.");
+    var sprint = sprints.getFirst();
+    LocalDate start = date(sprint.get("START_DATE")), end = date(sprint.get("END_DATE"));
+    var days = days(sprintId, memberId, start, end);
+    int perDay = quarters(new WorkScheduleService(db, mapper).forSprint(sprintId).hoursPerDay());
+
+    // Hours already queued or sent take their room on the day and count against the task.
+    var free = new LinkedHashMap<LocalDate, Integer>();
+    for (var d : days) free.put(d, perDay);
+    var logged = new HashMap<String, Integer>();
+    for (var row : db.queryForList("SELECT task_id,work_day,hours FROM worklog_entry WHERE member_id=? AND sprint_id=?", memberId, sprintId)) {
+      int q = quarters(((Number) row.get("HOURS")).doubleValue());
+      logged.merge(row.get("TASK_ID").toString(), q, Integer::sum);
+      free.computeIfPresent(date(row.get("WORK_DAY")), (k, v) -> v - q);
+    }
+
+    var tasks = new ArrayList<Task>(); var skipped = new ArrayList<Map<String, Object>>();
+    for (var row : db.queryForList("""
+        SELECT t.id,t.title,t.task_category,t.status,a.estimated_hours,sl.jira_issue_key subtask_key,il.jira_issue_key pbi_key
+        FROM assignment a JOIN sprint_task t ON t.id=a.task_id
+        LEFT JOIN jira_subtask_link sl ON sl.task_id=t.id AND sl.member_id=a.member_id
+        LEFT JOIN jira_issue_link il ON il.local_kind='backlog' AND il.local_id=t.backlog_id
+        WHERE t.sprint_id=? AND a.member_id=? AND a.support_only=false AND t.work_kind<>'LEAVE' AND a.estimated_hours>0
+        ORDER BY CASE WHEN t.task_category='BAU' THEN 0 ELSE 1 END,
+                 CASE t.status WHEN 'done' THEN 0 WHEN 'undone' THEN 1 WHEN 'doing' THEN 2 ELSE 3 END,t.title,t.id""", sprintId, memberId)) {
+      String id = row.get("ID").toString(), title = Objects.toString(row.get("TITLE"), "");
+      // The person's own subtask carries their time; the PBI is the fallback when no subtask exists.
+      String key = Objects.toString(row.get("SUBTASK_KEY"), "").strip();
+      if (key.isEmpty()) key = Objects.toString(row.get("PBI_KEY"), "").strip();
+      int remaining = quarters(((Number) row.get("ESTIMATED_HOURS")).doubleValue()) - logged.getOrDefault(id, 0);
+      if (key.isEmpty()) { skipped.add(Map.of("taskId", id, "title", title, "reason", "Jira kaydı yok")); continue; }
+      if (remaining <= 0) continue;
+      tasks.add(new Task(id, title, key, "BAU".equals(row.get("TASK_CATEGORY")), remaining));
+    }
+
+    var cells = new LinkedHashMap<String, Map<LocalDate, Integer>>();
+    var left = new HashMap<String, Integer>();
+    for (var t : tasks) { cells.put(t.id(), new TreeMap<>()); left.put(t.id(), t.remaining()); }
+    var open = days.stream().filter(d -> free.get(d) > 0).toList();
+    // Routine work is spread evenly so a meeting slot appears on every day rather than all on day one.
+    for (var t : tasks) {
+      if (!t.routine() || open.isEmpty()) continue;
+      int total = left.get(t.id()), base = total / open.size(), extra = total % open.size();
+      for (int i = 0; i < open.size(); i++) {
+        var d = open.get(i); int want = base + (i < extra ? 1 : 0), take = Math.min(want, free.get(d));
+        if (take <= 0) continue;
+        cells.get(t.id()).merge(d, take, Integer::sum); free.merge(d, -take, Integer::sum); left.merge(t.id(), -take, Integer::sum);
+      }
+    }
+    for (var t : tasks) {
+      for (var d : days) {
+        int need = left.get(t.id()); if (need <= 0) break;
+        int take = Math.min(need, free.get(d)); if (take <= 0) continue;
+        cells.get(t.id()).merge(d, take, Integer::sum); free.merge(d, -take, Integer::sum); left.merge(t.id(), -take, Integer::sum);
+      }
+    }
+
+    var rows = new ArrayList<Map<String, Object>>(); int planned = 0, unplaced = 0;
+    for (var t : tasks) {
+      var row = new LinkedHashMap<String, Object>();
+      row.put("taskId", t.id()); row.put("title", t.title()); row.put("issueKey", t.issueKey()); row.put("routine", t.routine());
+      var byDay = new LinkedHashMap<String, Double>();
+      for (var e : cells.get(t.id()).entrySet()) { byDay.put(e.getKey().toString(), hours(e.getValue())); planned += e.getValue(); }
+      row.put("cells", byDay); row.put("unplacedHours", hours(left.get(t.id()))); unplaced += left.get(t.id());
+      rows.add(row);
+    }
+    var out = new LinkedHashMap<String, Object>();
+    out.put("sprintId", sprintId); out.put("sprintName", sprint.get("NAME")); out.put("hoursPerDay", hours(perDay));
+    out.put("days", days.stream().map(LocalDate::toString).toList());
+    out.put("rows", rows); out.put("skipped", skipped);
+    out.put("plannedHours", hours(planned)); out.put("unplacedHours", hours(unplaced));
+    out.put("entries", entries(sprintId, memberId));
+    return out;
+  }
+
+  private List<Map<String, Object>> entries(String sprintId, String memberId) {
+    return db.query("SELECT * FROM worklog_entry WHERE member_id=? AND sprint_id=? ORDER BY work_day,task_title,id", (r, n) -> {
+      var e = new LinkedHashMap<String, Object>();
+      e.put("id", r.getString("id")); e.put("taskId", r.getString("task_id")); e.put("title", r.getString("task_title")); e.put("issueKey", r.getString("issue_key"));
+      e.put("day", r.getDate("work_day").toLocalDate().toString()); e.put("hours", r.getDouble("hours")); e.put("status", r.getString("status"));
+      e.put("error", Objects.toString(r.getString("last_error"), ""));
+      return e;
+    }, memberId, sprintId);
+  }
+
+  @Transactional public Map<String, Object> submit(Map<String, Object> input) {
+    String sprintId = Objects.toString(input.get("sprintId"), "");
+    var me = me(); String memberId = me.get("memberId").toString(), user = TaskActivity.actor();
+    if (db.queryForObject("SELECT COUNT(*) FROM user_jira_token WHERE username=?", Integer.class, user) == 0)
+      throw new IllegalArgumentException("Önce kişisel Jira tokenınızı kaydedin.");
+    // The member lock keeps two clicks from planning the same free hours twice.
+    db.queryForList("SELECT id FROM member WHERE id=? FOR UPDATE", memberId);
+    var plan = plan(sprintId, memberId);
+    int count = 0; String now = clock.instant().toString();
+    for (var row : castRows(plan.get("rows"))) {
+      @SuppressWarnings("unchecked") var byDay = (Map<String, Double>) row.get("cells");
+      for (var cell : byDay.entrySet()) {
+        db.update("INSERT INTO worklog_entry(id,sprint_id,task_id,member_id,username,task_title,issue_key,work_day,hours,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,'PENDING',?)",
+            "wl-" + UUID.randomUUID(), sprintId, row.get("taskId"), memberId, user, cut(row.get("title").toString(), 300), row.get("issueKey"), java.sql.Date.valueOf(cell.getKey()), cell.getValue(), now);
+        count++;
+      }
+    }
+    if (count == 0) throw new IllegalArgumentException("Gönderilecek yeni worklog yok; sprintin saatleri zaten sıraya alınmış veya gönderilmiş.");
+    audit(user, "QUEUED", Map.of("sprintId", sprintId, "entries", count, "hours", plan.get("plannedHours")));
+    return Map.of("queued", count, "hours", plan.get("plannedHours"));
+  }
+  @SuppressWarnings("unchecked") private static List<Map<String, Object>> castRows(Object rows) { return (List<Map<String, Object>>) rows; }
+
+  @Transactional public Map<String, Object> retry(Map<String, Object> input) {
+    var me = me();
+    int n = db.update("UPDATE worklog_entry SET status='PENDING',last_error=NULL WHERE member_id=? AND sprint_id=? AND status='FAILED'", me.get("memberId"), Objects.toString(input.get("sprintId"), ""));
+    return Map.of("requeued", n);
+  }
+
+  /** Only what has not reached Jira can be dropped here; sent worklogs are corrected in Jira. */
+  @Transactional public Map<String, Object> cancel(Map<String, Object> input) {
+    var me = me();
+    int n = db.update("DELETE FROM worklog_entry WHERE member_id=? AND sprint_id=? AND status IN ('PENDING','FAILED')", me.get("memberId"), Objects.toString(input.get("sprintId"), ""));
+    return Map.of("cancelled", n);
+  }
+
+  // ---- sending ----
+
+  @Scheduled(fixedDelay = 1500, initialDelay = 25000) public void scheduled() { if (enabled) { try { sendNext(); } catch (RuntimeException ignored) { /* the row keeps its own error state */ } } }
+
+  /** Sends one queued worklog; returns false when nothing was waiting. */
+  synchronized boolean sendNext() {
+    // A crash between claiming and recording leaves the outcome unknown; the person checks Jira and retries.
+    db.update("UPDATE worklog_entry SET status='FAILED',last_error=? WHERE status='SENDING' AND attempted_at<?",
+        "Gönderim yarıda kaldı; Jira'da kaydın oluşup oluşmadığını kontrol edip gerekirse tekrar deneyin.", clock.instant().minus(STUCK).toString());
+    var due = db.queryForList("SELECT id,username,issue_key,work_day,hours,task_title FROM worklog_entry WHERE status='PENDING' ORDER BY created_at,work_day,id FETCH FIRST 1 ROWS ONLY");
+    if (due.isEmpty()) return false;
+    var row = due.getFirst(); String id = row.get("ID").toString(), user = row.get("USERNAME").toString();
+    // Claiming first means a second application instance never sends the same row.
+    if (db.update("UPDATE worklog_entry SET status='SENDING',attempted_at=? WHERE id=? AND status='PENDING'", clock.instant().toString(), id) == 0) return true;
+    var tokens = db.queryForList("SELECT token_secret FROM user_jira_token WHERE username=?", String.class, user);
+    if (tokens.isEmpty()) { failUser(user, "Kişisel Jira tokenı yok; Worklog ekranından kaydedip tekrar deneyin."); return true; }
+    try {
+      var body = mapper.createObjectNode();
+      body.put("started", date(row.get("WORK_DAY")).atTime(9, 0).atZone(ZONE).format(STARTED));
+      body.put("timeSpentSeconds", Math.round(((Number) row.get("HOURS")).doubleValue() * 3600));
+      body.put("comment", "SprintBoard: " + cut(Objects.toString(row.get("TASK_TITLE"), ""), 200));
+      var result = transport.post(baseUrl(), vault.decrypt(tokens.getFirst()), "/rest/api/2/issue/" + row.get("ISSUE_KEY") + "/worklog", body);
+      db.update("UPDATE worklog_entry SET status='SENT',jira_worklog_id=?,sent_at=?,last_error=NULL WHERE id=?", result.path("id").asText(""), clock.instant().toString(), id);
+    } catch (JiraTransport.RateLimited wait) {
+      db.update("UPDATE worklog_entry SET status='PENDING' WHERE id=?", id);
+    } catch (RuntimeException failure) {
+      String message = Objects.toString(failure.getMessage(), "Bilinmeyen hata");
+      // A rejected token fails every other row of that person too, instead of one request per row.
+      if (message.contains("tokenı geçersiz")) failUser(user, "Kişisel Jira tokenınız geçersiz veya süresi dolmuş. Worklog ekranından yenileyip tekrar deneyin.");
+      else db.update("UPDATE worklog_entry SET status='FAILED',last_error=? WHERE id=?", cut(message, 900), id);
+    }
+    return true;
+  }
+  private void failUser(String user, String message) {
+    db.update("UPDATE worklog_entry SET status='FAILED',last_error=? WHERE username=? AND status IN ('PENDING','SENDING')", message, user);
+  }
+
+  private void audit(String user, String action, Map<String, ?> detail) {
+    var d = new LinkedHashMap<String, Object>(detail); d.put("actor", user);
+    try { db.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json) VALUES(CURRENT_TIMESTAMP,'worklog',?,?,?)", user, action, mapper.writeValueAsString(d)); }
+    catch (com.fasterxml.jackson.core.JsonProcessingException e) { throw new IllegalStateException("İşlem günlüğü kaydedilemedi.", e); }
+  }
+  private static String cut(String text, int max) { return text.length() > max ? text.substring(0, max) : text; }
+
+  @RestController @RequestMapping("/api/self")
+  static class Controller {
+    private final WorklogService service;
+    Controller(WorklogService service) { this.service = service; }
+    @GetMapping("/jira-token") public Object token() { return service.tokenStatus(); }
+    @PutMapping("/jira-token") public Object saveToken(@RequestBody Map<String, Object> body) { return service.saveToken(body); }
+    @DeleteMapping("/jira-token") public org.springframework.http.ResponseEntity<Void> deleteToken() { service.deleteToken(); return org.springframework.http.ResponseEntity.noContent().build(); }
+    @GetMapping("/worklog/plan") public Object plan(@RequestParam String sprintId) { return service.plan(sprintId); }
+    @PostMapping("/worklog/submit") public Object submit(@RequestBody Map<String, Object> body) { return service.submit(body); }
+    @PostMapping("/worklog/retry") public Object retry(@RequestBody Map<String, Object> body) { return service.retry(body); }
+    @PostMapping("/worklog/cancel") public Object cancel(@RequestBody Map<String, Object> body) { return service.cancel(body); }
+  }
+}

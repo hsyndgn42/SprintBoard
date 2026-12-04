@@ -14,6 +14,7 @@ export const routes: Routes = [
   { path: 'team', loadComponent: () => import('./pages/operations.component').then(m => m.TeamComponent) },
   { path: 'leaves', loadComponent: () => import('./pages/operations.component').then(m => m.LeavesComponent) },
   { path: 'overtime', loadComponent: () => import('./pages/operations.component').then(m => m.OvertimeComponent) },
+  { path: 'worklog', loadComponent: () => import('./pages/worklog.component').then(m => m.WorklogComponent) },
   { path: 'reports', loadComponent: () => import('./pages/insights.component').then(m => m.ReportsComponent) },
   // Settings owns editable forms, so in-app navigation away from it gets
   // the same confirmation as closing the tab.

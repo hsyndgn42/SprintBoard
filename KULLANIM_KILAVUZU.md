@@ -16,13 +16,14 @@ Aralık 2026 sürümü. Bu kılavuz kurulumdan ilk ayarlara, roadmap–backlog�
 10. [İşi sprintten çıkarma](#isi-sprintten-cikarma)
 11. [İzin girme ve onaylama](#izin-girme-ve-onaylama)
 12. [Mesai planlama ve gerçekleşen mesai](#mesai-planlama-ve-gerceklesen-mesai)
-13. [Defect ve Support rezervi](#defect-ve-support-rezervi)
-14. [Review ve raporlar](#review-ve-raporlar)
-15. [Sprint kapatma ve tekrar eden işler](#sprint-kapatma-ve-tekrar-eden-isler)
-16. [Slack kullanımı](#slack-kullanimi)
-17. [Jira ve Confluence](#jira-ve-confluence)
-18. [Yedekleme, taşıma ve sorun giderme](#yedekleme-ve-sorun-giderme)
-19. [Şifre değiştirme ve admin kurtarma](#sifre-degistirme-ve-admin-kurtarma)
+13. [Jira worklog](#jira-worklog)
+14. [Defect ve Support rezervi](#defect-ve-support-rezervi)
+15. [Review ve raporlar](#review-ve-raporlar)
+16. [Sprint kapatma ve tekrar eden işler](#sprint-kapatma-ve-tekrar-eden-isler)
+17. [Slack kullanımı](#slack-kullanimi)
+18. [Jira ve Confluence](#jira-ve-confluence)
+19. [Yedekleme, taşıma ve sorun giderme](#yedekleme-ve-sorun-giderme)
+20. [Şifre değiştirme ve admin kurtarma](#sifre-degistirme-ve-admin-kurtarma)
 
 <a id="ilk-kurulum-ve-ilk-giris"></a>
 ## İlk kurulum ve ilk giriş
@@ -299,6 +300,25 @@ Admin ayrıca **Fazla mesai → Mesai kaydı** ile istediği aktif üye için do
 Mesai hakedişinden izin kullanımı **İzinler** sayfasından girilir. Fazla mesai ekranında ikinci kullanım kaydı açmayın. Kişi listesinde toplam mesai saati ve kullanılan hakediş günü; isme tıklayınca sprint bazlı döküm görünür.
 
 Mesai kaydında görev seçildiğinde görevin o andaki Roadmap bağlantısı saklanır. **Genel / göreve bağlanmadı** kayıtları projeye dağıtılmaz. Roadmap raporunda mesai ayrı kolondur; görev planına eklenerek iki kez sayılmaz. Görev planı fiili zaman ölçümü değildir.
+
+<a id="jira-worklog"></a>
+## Jira worklog
+
+**Worklog** ekranı, sprintte size atanmış işlerin saatlerini Jira’ya gün gün ve kendi adınıza tek seferde girer. Hesabınızın bir takım üyesine bağlı olması gerekir; Test hesapları bu ekranı görmez.
+
+### Kişisel token
+
+Jira’nın worklog’u token sahibinin adına yazdığı için herkes kendi tokenını kullanır. Jira’da profil → **Personal Access Tokens** bölümünden token oluşturun, **Worklog → Jira tokenı** alanına yapıştırıp **Tokenı kaydet** seçin. Uygulama tokenın kime ait olduğunu Jira’ya sorar; takım üyenizdeki Jira kullanıcı adıyla eşleşmezse kaydetmez. Token şifreli saklanır, ekrana geri gelmez. Süresi dolunca yeni tokenı aynı alana yapıştırıp **Tokenı yenile** seçin.
+
+### Worklog girme
+
+1. Sprinti seçin. Tablo, gönderilecek saatleri iş × gün olarak gösterir.
+2. Çalışma günleri sprintin ilk gününden son gününe kadardır; hafta sonu, resmi tatil ve tarihli izinleriniz düşülür. Her gün çalışma takvimindeki gün uzunluğuna kadar doldurulur.
+3. BAU işleri (toplantı, destek vb.) her güne eşit yayılır. Diğer işler sırayla yerleşir: biten işler önce, sonra devam edenler ve yapılacaklar. Bir güne sığmayan iş ertesi güne devam eder.
+4. Saat kaynağı işteki atama eforunuzdur. Worklog, işin size ait Jira alt görevine; alt görev yoksa PBI’ya yazılır. Jira kaydı olmayan işler uyarı olarak listelenir ve gönderilmez. Sprinte sığmayan saatler de uyarıyla gösterilir.
+5. **Worklog gir** seçin. Kayıtlar sıraya alınır ve arka planda yaklaşık saniyede bir gönderilir; ekrandaki sayaçlar ilerlemeyi gösterir.
+
+Sprint başında bir kez göndermeniz yeterlidir. Sonradan efor artar veya yeni iş atanırsa tekrar **Worklog gir** dediğinizde yalnız eksik saatler eklenir; gönderilmiş veya sıradaki saatler tekrar gönderilmez. Hatalı kayıtlar **Hatalıları tekrar dene** ile yeniden gönderilir veya **Gönderilmeyenleri iptal et** ile silinir. Jira’ya ulaşmış worklog’lar buradan geri alınmaz; gerekirse Jira’da düzeltin.
 
 <a id="defect-ve-support-rezervi"></a>
 ## Defect ve Support rezervi
