@@ -29,7 +29,7 @@ import { SbApprovalBellComponent } from './shared/sb-approval-bell.component';
           @for (group of navGroups; track group.title) {
             <div class="nav-group"><div class="nav-caption">{{ group.title }}</div>
               @for (item of group.items; track item.path) {
-                @if (item.path !== '/settings' || auth.isAdmin()) {
+                @if ((item.path !== '/settings' || auth.isAdmin()) && !(auth.isTest() && (item.path === '/leaves' || item.path === '/overtime'))) {
                 <a class="nav-link" [routerLink]="item.path" routerLinkActive="active" ariaCurrentWhenActive="page" [routerLinkActiveOptions]="{exact: item.path === '/overview'}" (click)="closeMenu(true)">
                   <span class="nav-icon" aria-hidden="true">{{ item.icon }}</span><span>{{ item.label }}</span>
                 </a>
@@ -44,7 +44,7 @@ import { SbApprovalBellComponent } from './shared/sb-approval-bell.component';
         <header class="topbar">
           <button type="button" class="mobile-menu icon-button" aria-label="Menüyü aç" aria-controls="primary-navigation" [attr.aria-expanded]="menuOpen" (click)="openMenu()">☰</button>
           <div class="topbar-title"><sb-breadcrumb></sb-breadcrumb><strong>{{ currentTitle }}</strong></div>
-          <span class="topbar-spacer"></span>@if (auth.isAdmin()) { <sb-approval-bell></sb-approval-bell> }<div class="session-identity"><strong>{{ auth.state()?.username }}</strong><small>{{ auth.isAdmin() ? 'Yönetici' : auth.state()?.memberId ? 'Takım üyesi' : 'Salt okunur kullanıcı' }}</small></div><app-password-change></app-password-change>
+          <span class="topbar-spacer"></span>@if (auth.isAdmin()) { <sb-approval-bell></sb-approval-bell> }<div class="session-identity"><strong>{{ auth.state()?.username }}</strong><small>{{ auth.isAdmin() ? 'Yönetici' : auth.isTest() ? 'Test · salt okunur' : auth.state()?.memberId ? 'Takım üyesi' : 'Salt okunur kullanıcı' }}</small></div><app-password-change></app-password-change>
           <form action="/logout" method="post"><input type="hidden" name="_csrf" [value]="auth.csrfToken()"><button class="btn small" type="submit">Çıkış</button></form>
         </header>
         <main id="main-content" class="main-content" tabindex="-1"><router-outlet></router-outlet></main>

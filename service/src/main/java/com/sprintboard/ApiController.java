@@ -26,15 +26,17 @@ public class ApiController {
   private final HolidayCalendarService holidays;
   private final MemberCapacityService memberCapacity;
   private final ParticipationService participation;
+  private final Viewer viewer;
 
-  public ApiController(WorkspaceService workspace, BackupService backups,DefectService defects,TaskSubtypeService subtypes,RetroActionService retroActions,HolidayCalendarService holidays,MemberCapacityService memberCapacity,ParticipationService participation) { this.workspace = workspace; this.backups = backups; this.defects=defects; this.subtypes=subtypes;this.retroActions=retroActions;this.holidays=holidays;this.memberCapacity=memberCapacity;this.participation=participation; }
+  public ApiController(WorkspaceService workspace, BackupService backups,DefectService defects,TaskSubtypeService subtypes,RetroActionService retroActions,HolidayCalendarService holidays,MemberCapacityService memberCapacity,ParticipationService participation,Viewer viewer) { this.viewer=viewer; this.workspace = workspace; this.backups = backups; this.defects=defects; this.subtypes=subtypes;this.retroActions=retroActions;this.holidays=holidays;this.memberCapacity=memberCapacity;this.participation=participation; }
   @PutMapping("/team/{id}/photo") public Object saveMemberPhoto(@PathVariable String id,@RequestBody Map<String,Object> input){return found(workspace.saveMemberPhoto(id,input));}
   @GetMapping("/sprints/{id}/review-team") public Object reviewTeam(@PathVariable String id){return found(workspace.reviewTeam(id));}
-  @GetMapping("/team/{id}/participation") public Object participation(@PathVariable String id){return found(participation.read(id));}
+  @GetMapping("/team/{id}/participation") public Object participation(@PathVariable String id){return viewer.sees(id)?found(participation.read(id)):forbidden();}
   @PutMapping("/team/{id}/participation") public Object saveParticipation(@PathVariable String id,@RequestBody Map<String,Object> input){return found(participation.save(id,input));}
-  @GetMapping("/team/{id}/capacity-policy") public Object memberCapacity(@PathVariable String id){return found(memberCapacity.read(id));}
+  @GetMapping("/team/{id}/capacity-policy") public Object memberCapacity(@PathVariable String id){return viewer.sees(id)?found(memberCapacity.read(id)):forbidden();}
   @PutMapping("/team/{id}/capacity-policy") public Object saveMemberCapacity(@PathVariable String id,@RequestBody Map<String,Object> input){return found(memberCapacity.save(id,input));}
   @PostMapping("/calendar/turkey-holidays/{year}") public Object importHolidays(@PathVariable int year){return holidays.importYear(year);}
+  private static ResponseEntity<?> forbidden(){return ResponseEntity.status(403).body(Map.of("error","Bu kişisel bilgiyi görme yetkiniz yok."));}
   private ResponseEntity<?> found(Object value) {
     return value == null ? ResponseEntity.notFound().build() : ResponseEntity.ok(value);
   }
@@ -57,9 +59,29 @@ public class ApiController {
     return found(workspace.updateBauTemplate(id, input));
   }
   @PutMapping("/settings") public Map<String, Object> updateSettings(@RequestBody Map<String, Object> input) { return workspace.updateSettings(input); }
-  @GetMapping("/overview") public Map<String, Object> overview() { return workspace.overview(); }
+  @GetMapping("/overview") public Map<String, Object> overview() {
+    var result=workspace.overview();
+    if(!"TEST".equals(viewer.role()))return result;
+    var shown=new java.util.LinkedHashMap<>(result);
+    for(String key:java.util.List.of("activeSprintCapacityHours","activeSprintPlannedHours","todayCapacityHours","monthCapacityHours"))shown.put(key,null);
+    return shown;
+  }
   @GetMapping("/sprints") public Object sprints() { return workspace.sprints(); }
-  @GetMapping("/sprints/{id}") public ResponseEntity<?> sprint(@PathVariable String id) { return found(workspace.sprint(id)); }
+  @GetMapping("/sprints/{id}") public ResponseEntity<?> sprint(@PathVariable String id) { return found(leaveDetails(workspace.sprint(id))); }
+  /** The automatic leave task lists who is on leave and for how many days; only the viewer's own line stays. */
+  @SuppressWarnings("unchecked")
+  private Map<String,Object> leaveDetails(Map<String,Object> sprint){
+    if(sprint==null||viewer.admin())return sprint;
+    var shown=new java.util.LinkedHashMap<>(sprint);var items=new java.util.ArrayList<Map<String,Object>>();
+    for(var item:(java.util.List<Map<String,Object>>)sprint.getOrDefault("items",java.util.List.of())){
+      if(!"LEAVE".equals(item.get("workKind"))){items.add(item);continue;}
+      var task=new java.util.LinkedHashMap<>(item);
+      task.put("assignments",viewer.own((java.util.List<Map<String,Object>>)item.getOrDefault("assignments",java.util.List.of())));
+      items.add(task);
+    }
+    shown.put("items",items);
+    return shown;
+  }
   @GetMapping("/roadmap") public Object roadmap() { return workspace.roadmap(); }
   @PutMapping("/roadmap/{id}") public ResponseEntity<?> updateRoadmap(@PathVariable String id,@RequestBody Map<String,Object> input){return found(workspace.updateRoadmap(id,input));}
   @GetMapping("/reports/roadmap") public Object roadmapReports(){return workspace.roadmapReports();}
@@ -71,15 +93,15 @@ public class ApiController {
   @PostMapping("/sprints/{sprint}/retro/actions") public ResponseEntity<?> createRetroAction(@PathVariable String sprint,@RequestBody Map<String,Object> input){var result=retroActions.create(sprint,input);return result==null?ResponseEntity.notFound().build():ResponseEntity.status(201).body(result);}
   @PutMapping("/sprints/{sprint}/retro/actions/{id}") public ResponseEntity<?> updateRetroAction(@PathVariable String sprint,@PathVariable String id,@RequestBody Map<String,Object> input){return found(retroActions.update(sprint,id,input));}
   @PostMapping("/sprints/{sprint}/retro/actions/{id}/backlog") public ResponseEntity<?> retroBacklog(@PathVariable String sprint,@PathVariable String id,@RequestBody Map<String,Object> input){return found(retroActions.createBacklog(sprint,id,input));}
-  @GetMapping("/leaves") public Object leaves() { return workspace.leaves(); }
-  @GetMapping("/calendar") public Object calendar() { return workspace.calendar(); }
-  @GetMapping("/sprints/{id}/capacity") public ResponseEntity<?> capacity(@PathVariable String id) { return found(workspace.capacity(id)); }
-  @GetMapping("/overtime") public Object overtime() { return workspace.overtime(); }
-  @GetMapping("/overtime/entries") public Object overtimeEntries() { return workspace.overtimeEntries(); }
+  @GetMapping("/leaves") public Object leaves() { return viewer.own(workspace.leaves()); }
+  @GetMapping("/calendar") public Object calendar() { return workspace.calendar().stream().filter(day->day.get("memberId")==null||viewer.sees(day.get("memberId"))).toList(); }
+  @GetMapping("/sprints/{id}/capacity") public ResponseEntity<?> capacity(@PathVariable String id) { return found(viewer.own(workspace.capacity(id))); }
+  @GetMapping("/overtime") public Object overtime() { return viewer.own(workspace.overtime()); }
+  @GetMapping("/overtime/entries") public Object overtimeEntries() { return viewer.own(workspace.overtimeEntries()); }
   @PutMapping("/overtime/entries/{id}/plan") public ResponseEntity<?> updateOvertimePlan(@PathVariable String id,@RequestBody Map<String,Object> input){return found(workspace.changeOvertimePlan(id,input,false));}
   @DeleteMapping("/overtime/entries/{id}/plan") public ResponseEntity<?> removeOvertimePlan(@PathVariable String id,@RequestBody Map<String,Object> input){return found(workspace.changeOvertimePlan(id,input,true));}
   @GetMapping("/reports") public Object reports() { return workspace.reports(); }
-  @GetMapping("/reports/members") public Object memberReports() { return workspace.memberReports(); }
+  @GetMapping("/reports/members") public Object memberReports() { return viewer.own(workspace.memberReports()); }
   @GetMapping("/reports/work-types") public Object workTypeReports() { return workspace.workTypeReports(); }
   @GetMapping("/reports/defects") public Object defectReports(){return workspace.defectReports();}
   @GetMapping("/reports/defect-trend") public Object defectTrend(){return workspace.defectTrend();}
@@ -108,7 +130,7 @@ public class ApiController {
   }
   @PutMapping("/leaves/{id}") public ResponseEntity<?> updateLeave(@PathVariable String id,@RequestBody Map<String,Object> input){return found(workspace.updateLeave(id,input));}
   @DeleteMapping("/leaves/{id}") public ResponseEntity<?> deleteLeave(@PathVariable String id){return workspace.deleteLeave(id)?ResponseEntity.noContent().build():ResponseEntity.notFound().build();}
-  @GetMapping("/overtime/balances") public Object overtimeBalances(){return workspace.overtimeBalances();}
+  @GetMapping("/overtime/balances") public Object overtimeBalances(){return viewer.own(workspace.overtimeBalances());}
   @PostMapping("/calendar") public ResponseEntity<?> createNonWorkingDay(@RequestBody Map<String, Object> input) {
     return ResponseEntity.status(201).body(workspace.createNonWorkingDay(input));
   }

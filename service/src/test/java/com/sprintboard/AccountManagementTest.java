@@ -168,6 +168,62 @@ class AccountManagementTest {
     assertNotNull(login("admin", PASSWORD)); assertNotNull(login("viewer", PASSWORD));
   }
 
+  void role(MockHttpSession session, String name, String role, int expected) throws Exception {
+    mvc.perform(put("/api/admin/users/"+name+"/role").session(session).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+        .content(mapper.writeValueAsString(Map.of("role",role)))).andExpect(status().is(expected));
+  }
+
+  @Test void backupAdminCanBeAppointedButNobodyChangesOwnRole() throws Exception {
+    role(admin,"viewer","ADMIN",204);
+    var backup=login("viewer",PASSWORD);
+    mvc.perform(get("/api/admin/users").session(backup)).andExpect(status().isOk());
+    role(backup,"viewer","USER",400);
+    role(admin,"admin","USER",400);
+    role(admin,"viewer","OWNER",400);
+    mvc.perform(post("/api/admin/users/admin/password").session(backup).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+        .content(mapper.writeValueAsString(Map.of("password",NEW_PASSWORD)))).andExpect(status().isNoContent());
+    admin=login("admin",NEW_PASSWORD);
+    role(admin,"viewer","USER",204);
+    // The role change revokes the old admin session so the demotion is immediate.
+    mvc.perform(get("/api/admin/users").session(backup)).andExpect(status().isUnauthorized());
+    assertEquals("USER",jdbc.queryForObject("SELECT role FROM app_user WHERE username='viewer'",String.class));
+    assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM audit_event WHERE action='ROLE_USER_TO_ADMIN'",Integer.class));
+  }
+
+  @Test void testAccountIsReadOnlyAndSeesNoPersonalData() throws Exception {
+    mvc.perform(post("/api/admin/users").session(admin).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+        .content(mapper.writeValueAsString(Map.of("username","tester","password",PASSWORD,"role","TEST"))))
+        .andExpect(status().isCreated());
+    mvc.perform(put("/api/admin/users/tester/member").session(admin).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+        .content("{\"memberId\":\"legacy-member-elcim\"}")).andExpect(status().isBadRequest());
+    var tester=login("tester",PASSWORD);
+    mvc.perform(get("/api/auth/session").session(tester)).andExpect(jsonPath("$.role").value("TEST"));
+    mvc.perform(get("/api/overview").session(tester)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.todayCapacityHours").doesNotExist());
+    mvc.perform(get("/api/leaves").session(tester)).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+    mvc.perform(get("/api/overtime").session(tester)).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+    mvc.perform(get("/api/team/legacy-member-elcim/participation").session(tester)).andExpect(status().isForbidden());
+    mvc.perform(get("/api/self/leave-requests").session(tester)).andExpect(status().isForbidden());
+    mvc.perform(post("/api/self/leave-requests").session(tester).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{}"))
+        .andExpect(status().isForbidden());
+    mvc.perform(get("/api/admin/users").session(tester)).andExpect(status().isForbidden());
+  }
+
+  @Test void userSeesOnlyOwnLeaveAndOvertime() throws Exception {
+    var all=mapper.readTree(mvc.perform(get("/api/leaves").session(admin)).andReturn().getResponse().getContentAsString());
+    String own=all.size()>0?all.get(0).path("memberId").asText():null;
+    var viewer=login("viewer",PASSWORD);
+    mvc.perform(get("/api/leaves").session(viewer)).andExpect(jsonPath("$.length()").value(0));
+    if(own==null)return;
+    mvc.perform(put("/api/admin/users/viewer/member").session(admin).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+        .content(mapper.writeValueAsString(Map.of("memberId",own)))).andExpect(status().isOk());
+    viewer=login("viewer",PASSWORD);
+    var mine=mapper.readTree(mvc.perform(get("/api/leaves").session(viewer)).andReturn().getResponse().getContentAsString());
+    assertTrue(mine.size()>0);
+    mine.forEach(row->assertEquals(own,row.path("memberId").asText()));
+    mvc.perform(get("/api/team/"+own+"/participation").session(viewer)).andExpect(status().isOk());
+  }
+
   @Test void auditRecordsActorWithoutSecretsAndProductDataIsUnchanged() throws Exception {
     mvc.perform(get("/api/health")).andExpect(status().isOk())
         .andExpect(jsonPath("$.schemaVersion").value(47)).andExpect(jsonPath("$.backupSchemaVersion").value(41));

@@ -6,7 +6,7 @@ export interface AuthState {
   authenticated: boolean;
   setupRequired: boolean;
   username: string | null;
-  role: 'ADMIN' | 'USER' | null;
+  role: 'ADMIN' | 'USER' | 'TEST' | null;
   memberId?: string;
   memberName?: string;
   csrfToken: string;
@@ -37,6 +37,8 @@ export class AuthService {
   }
 
   isAdmin(): boolean { return this.state()?.role === 'ADMIN'; }
-  canWork(task: {assignments:{memberId:string}[]}): boolean {return this.isAdmin() || !!this.state()?.memberId && task.assignments.some(a=>a.memberId===this.state()?.memberId);}
+  /** Test accounts only look around: no leave, overtime or capacity details and no own requests. */
+  isTest(): boolean { return this.state()?.role === 'TEST'; }
+  canWork(task: {assignments:{memberId:string}[]}): boolean {return this.isAdmin() || !this.isTest() && !!this.state()?.memberId && task.assignments.some(a=>a.memberId===this.state()?.memberId);}
   csrfToken(): string { return this.state()?.csrfToken || ''; }
 }

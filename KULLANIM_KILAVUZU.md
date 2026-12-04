@@ -70,7 +70,9 @@ Admin olarak aşağıdaki sırayı takip edin. Mevcut sistemi yedekten açtıysa
 2. Ad, unvan, uzmanlık/rol, çekirdek veya Support katılımı ve katılım tarihlerini kontrol edin. PO/Lead ve Architecture ekip sunumundaki rollerdir.
 3. **Fotoğraf ekle/değiştir** ile PNG veya JPEG yükleyin. Fotoğraf DB’de ve yedekte tutulur. Review ekibinde çekirdek üyeler ve Architecture gösterilir; diğer Support üyelerinin de takımda fotoğrafı olabilir.
 4. **Ayarlar → Kullanıcılar ve erişim** altında her kişiye ayrı hesap açın ve hesabı ilgili takım üyesiyle eşleştirin.
-5. Normal kullanıcı için USER, ürün yöneticisi için ADMIN rolünü kullanın. Takımdaki PO/Lead unvanı ile uygulamanın ADMIN yetkisi birbirinden bağımsızdır.
+5. Hesap açarken rol seçin: ekip üyesi için **Kullanıcı (USER)**, planı yöneten kişi için **Yönetici (ADMIN)**, yalnız bakması gereken kişi için **Test (TEST)**. Takımdaki PO/Lead unvanı ile uygulamanın ADMIN yetkisi birbirinden bağımsızdır.
+6. PO izindeyken işler aksamasın diye ikinci bir kişiye ADMIN verin. Rolü sonradan hesap satırındaki **Rol değiştir** ile değiştirebilirsiniz; değişiklik o kişinin açık oturumlarını kapatır.
+7. Kimse kendi rolünü değiştiremez, kendini pasifleştiremez veya kendi parolasını buradan sıfırlayamaz. Son aktif yönetici düşürülemez veya pasifleştirilemez; bu sayede sistem yöneticisiz kalmaz. Test hesabı takım üyesine bağlanamaz.
 
 Hesabı üyeye bağlanmamış kullanıcı kendi görev/izin/mesai işlemlerini yapamaz. Kişiyi pasifleştirmek geçmişi silmez; İzinler ve Fazla mesai kişi listelerinde pasif üyeler gösterilmez.
 
@@ -103,7 +105,8 @@ Slack, Jira ve Confluence isteğe bağlıdır; [Slack](#slack-kullanimi) ve [Jir
 | BAU | Düzenli operasyon işleri; durum takibi yerine otomatik Done kabul edilir. |
 | X destek | Kişinin destek katılımı; sayısal saat ve kapasite yükü değildir. |
 | ADMIN | Plan, atama, hesap ve ayar yönetir; herkes için doğrudan izin/mesai girebilir ve talepleri onaylar. |
-| Bağlı USER | Kendi atanmış işlerini ilerletir ve günlük ekler; kendi izin/mesai taleplerini admin onayına yollar. |
+| Bağlı USER | Kendi atanmış işlerini ilerletir ve günlük ekler; kendi izin/mesai taleplerini admin onayına yollar. İzin, mesai, kapasite ve kişi raporlarında yalnız kendi bilgisini görür. |
+| TEST | Yalnız görüntüler; hiçbir şeyi değiştiremez ve talep gönderemez. İzin, mesai ve kapasite bilgilerini görmez. |
 
 Temel akış: **Roadmap hedefi → Backlog işi → Sprint görevi → Review ve kapanış**. Her işin roadmap bağlantısı zorunlu değildir. Genel BAU işlerini proje/feature set yerine **Genel türündeki BAU** hedefine bağlayın.
 
@@ -571,7 +574,7 @@ Taşımadan sonra eski sistemi kapatın. Aynı Slack uygulamasını dinleyen iki
 
 | Durum | Kontrol |
 | --- | --- |
-| Düğme görünmüyor | ADMIN/USER rolü, hesap–üye bağlantısı, kendi atamanız, sprintin kapalı olup olmadığı ve BAU otomatik yönetimi. |
+| Düğme görünmüyor | ADMIN/USER/TEST rolü, hesap–üye bağlantısı, kendi atamanız, sprintin kapalı olup olmadığı ve BAU otomatik yönetimi. |
 | Kapasite planın altında | İzin/tatil, ayrılan gün, günlük saat/odak, çekirdek–Support ayrımı ve planlı mesai. |
 | Mesai var ama proje raporunda yok | Onay durumu, görev bağlantısı ve kayıt anındaki Roadmap bağlantısı. |
 | Slack mesajı gelmedi | Bağlı durumu, botun kanal üyeliği, izinler, kanal kimliği, yeni ana mesaj ve şablon formatı. |

@@ -24,7 +24,7 @@ public class CollaborationService {
   private Map<String,Object> self(){var me=identity(TaskActivity.actor());if(me.isEmpty())throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Hesabınız etkin bir takım üyesine bağlı değil. Yöneticiyle görüşün.");return me;}
   @Transactional public void link(String username,Map<String,String> input){
     requireAdmin();
-    var users=db.queryForList("SELECT username FROM app_user WHERE username=? FOR UPDATE",String.class,username);if(users.isEmpty())throw new IllegalArgumentException("Hesap bulunamadı.");
+    var users=db.queryForList("SELECT role FROM app_user WHERE username=? FOR UPDATE",String.class,username);if(users.isEmpty())throw new IllegalArgumentException("Hesap bulunamadı.");if("TEST".equals(users.getFirst())&&!text(input,"memberId").isBlank())throw new IllegalArgumentException("Test hesabı takım üyesine bağlanamaz.");
     String member=text(input,"memberId");
     if(!member.isBlank()){
       if(db.queryForObject("SELECT COUNT(*) FROM member WHERE id=? AND active=true",Integer.class,member)!=1)throw new IllegalArgumentException("Etkin takım üyesi seçin.");

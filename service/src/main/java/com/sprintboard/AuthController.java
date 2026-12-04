@@ -30,7 +30,7 @@ public class AuthController {
     result.put("authenticated", signedIn);
     result.put("setupRequired", accounts.setupRequired());
     result.put("username", signedIn ? authentication.getName() : null);
-    result.put("role", signedIn ? authentication.getAuthorities().stream().anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority())) ? "ADMIN" : "USER" : null);
+    result.put("role", signedIn ? Viewer.role(authentication) : null);
     if(signedIn)result.putAll(collaboration.identity(authentication.getName()));
     result.put("csrfToken", csrf.getToken());
     return result;
@@ -66,6 +66,12 @@ public class AuthController {
   @PutMapping("/admin/users/{username}/status")
   public ResponseEntity<Void> status(@PathVariable String username, @RequestBody AccountStatus input) {
     accounts.setActive(username, input.active());
+    return ResponseEntity.noContent().build();
+  }
+  public record AccountRole(String role) {}
+  @PutMapping("/admin/users/{username}/role")
+  public ResponseEntity<Void> role(@PathVariable String username, @RequestBody AccountRole input) {
+    accounts.setRole(username, input.role());
     return ResponseEntity.noContent().build();
   }
   @PostMapping("/admin/users/{username}/password")

@@ -66,14 +66,23 @@ public class AccountService implements UserDetailsService {
     return Map.of("username", name, "role", "ADMIN");
   }
 
+  /** ADMIN manages everything, USER works on their own tasks and requests, TEST only looks and never sees personal data. */
+  static final List<String> ROLES = List.of("ADMIN", "USER", "TEST");
+
+  private static String role(Object value) {
+    String role = java.util.Objects.toString(value, "USER").trim().toUpperCase(Locale.ROOT);
+    if (!ROLES.contains(role)) throw new IllegalArgumentException("Rol Admin, Kullanıcı veya Test olmalı.");
+    return role;
+  }
+
   @Transactional
   public Map<String, Object> createUser(Map<String, String> input) {
-    String name = username(input);
+    String name = username(input), role = role(input.getOrDefault("role", "USER"));
     if (jdbc.queryForObject("SELECT COUNT(*) FROM app_user WHERE username=?", Integer.class, name) != 0)
       throw new IllegalArgumentException("Bu kullanıcı adı zaten var.");
-    jdbc.update("INSERT INTO app_user(username,password_hash,role) VALUES (?,?,?)", name, encoder.encode(password(input)), "USER");
-    audit(name, "USER_CREATED");
-    return Map.of("username", name, "role", "USER", "active", true);
+    jdbc.update("INSERT INTO app_user(username,password_hash,role) VALUES (?,?,?)", name, encoder.encode(password(input)), role);
+    audit(name, "ADMIN".equals(role) ? "ADMIN_CREATED" : "USER_CREATED");
+    return Map.of("username", name, "role", role, "active", true);
   }
 
   public List<Map<String, Object>> users() {
@@ -87,29 +96,59 @@ public class AccountService implements UserDetailsService {
         Integer.class, principal.getUsername(), principal.sessionVersion()) == 1;
   }
 
-  private void lockViewer(String name) {
+  private static String actor() {
+    var auth = SecurityContextHolder.getContext().getAuthentication();
+    return auth == null ? "" : auth.getName();
+  }
+
+  /**
+   * Locks the target row and every active admin row, so two admins demoting or disabling each other
+   * at the same moment cannot both pass the "another admin remains" check.
+   */
+  private String lockTarget(String name) {
     var roles = jdbc.queryForList("SELECT role FROM app_user WHERE username=? FOR UPDATE", String.class, name);
     if (roles.isEmpty()) throw new IllegalArgumentException("Kullanıcı bulunamadı.");
-    if (!roles.getFirst().equals("USER"))
-      throw new IllegalArgumentException("Yönetici hesabı bu işlemle değiştirilemez.");
+    jdbc.queryForList("SELECT username FROM app_user WHERE role='ADMIN' AND active=true FOR UPDATE", String.class);
+    return roles.getFirst();
+  }
+
+  private void requireAnotherAdmin(String name) {
+    if (jdbc.queryForObject("SELECT COUNT(*) FROM app_user WHERE role='ADMIN' AND active=true AND username<>?", Integer.class, name) == 0)
+      throw new IllegalArgumentException("Sistemde en az bir aktif yönetici kalmalı. Önce başka bir kullanıcıyı yönetici yapın.");
   }
 
   @Transactional
   public void setActive(String name, Boolean active) {
     if (active == null) throw new IllegalArgumentException("Hesap durumu zorunlu.");
-    lockViewer(name);
+    if (name.equals(actor())) throw new IllegalArgumentException("Kendi hesabınızı pasife alamazsınız.");
+    String role = lockTarget(name);
+    if (!active && "ADMIN".equals(role)) requireAnotherAdmin(name);
     int changed = jdbc.update("UPDATE app_user SET active=?,session_version=session_version+1 WHERE username=? AND active<>?", active, name, active);
     if (changed > 0) audit(name, active ? "USER_ENABLED" : "USER_DISABLED");
   }
 
   @Transactional
+  public void setRole(String name, Object value) {
+    String next = role(value);
+    if (name.equals(actor())) throw new IllegalArgumentException("Kendi rolünüzü değiştiremezsiniz; başka bir yönetici değiştirebilir.");
+    String current = lockTarget(name);
+    if (current.equals(next)) return;
+    if ("ADMIN".equals(current)) requireAnotherAdmin(name);
+    // A new session version signs the user out, so the new permissions apply from the next login.
+    // A test account never acts as a team member, so its member link goes with the role change.
+    if ("TEST".equals(next)) jdbc.update("UPDATE app_user SET role=?,member_id=NULL,session_version=session_version+1 WHERE username=?", next, name);
+    else jdbc.update("UPDATE app_user SET role=?,session_version=session_version+1 WHERE username=?", next, name);
+    audit(name, "ROLE_" + current + "_TO_" + next);
+  }
+
+  @Transactional
   public void resetPassword(String name, Map<String, String> input) {
     String encoded = encoder.encode(password(input));
-    lockViewer(name);
+    if (name.equals(actor())) throw new IllegalArgumentException("Kendi şifrenizi Şifre değiştir ekranından değiştirin.");
+    lockTarget(name);
     jdbc.update("UPDATE app_user SET password_hash=?,session_version=session_version+1 WHERE username=?", encoded, name);
     audit(name, "PASSWORD_RESET");
   }
-
   private void audit(String target, String action) {
     var auth = SecurityContextHolder.getContext().getAuthentication();
     String actor = auth == null || auth.getName().equals("anonymousUser") ? "initial-setup" : auth.getName();

@@ -99,9 +99,9 @@ class ReadModelCache extends OncePerRequestFilter implements ApplicationListener
     }
     boolean warmup = "1".equals(request.getHeader(WARMUP_HEADER));
     String path = request.getRequestURI() + (request.getQueryString() == null ? "" : "?" + request.getQueryString());
-    // These pages read the same for every user (Spring Security has already checked access before this filter),
-    // but they depend on today's date: remaining days, today's capacity.
-    String key = LocalDate.now(ZONE) + " " + path;
+    // Access was checked by Spring Security before this filter, but personal rows (leave, overtime, capacity)
+    // differ per viewer, so each role/user keeps its own answers. Pages also depend on today's date.
+    String key = LocalDate.now(ZONE) + " " + Viewer.scope(auth) + " " + path;
     Slot slot = slots.computeIfAbsent(key, k -> new Slot(path));
     if (!warmup) {
       slot.lastAccess = System.currentTimeMillis();

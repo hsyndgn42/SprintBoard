@@ -1,5 +1,6 @@
 import { ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { AuthService } from '../auth.service';
 import { ApiService, Overview, OverviewTypeBreakdown, formatDate } from '../api.service';
 import { SbStateComponent } from '../shared/sb-state.component';
 import { TASK_CATEGORY_COLORS, taskCategoryLabel } from '../task-taxonomy';
@@ -20,6 +21,7 @@ export interface OverviewAlert {
 })
 export class OverviewComponent implements OnInit {
   private api = inject(ApiService);
+  auth = inject(AuthService);
   private changeDetector = inject(ChangeDetectorRef);
   data: Overview | null = null;
   error = '';

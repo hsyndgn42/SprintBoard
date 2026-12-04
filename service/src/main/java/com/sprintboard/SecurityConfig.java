@@ -32,9 +32,10 @@ public class SecurityConfig {
         .authorizeHttpRequests(auth -> auth
             .requestMatchers("/api/health", "/api/auth/session", "/api/auth/setup").permitAll()
             .requestMatchers(HttpMethod.POST, "/api/auth/password").authenticated()
-            .requestMatchers("/api/self/**").authenticated()
+            .requestMatchers("/api/self/**").hasAnyRole("ADMIN", "USER")
             .requestMatchers("/api/admin/**").hasRole("ADMIN")
             .requestMatchers("/api/export").hasRole("ADMIN")
+            .requestMatchers(HttpMethod.GET, "/api/sprints/*/closure-preview").hasRole("ADMIN")
             .requestMatchers(HttpMethod.GET, "/api/**").authenticated()
             .requestMatchers("/api/**").hasRole("ADMIN")
             .anyRequest().permitAll())

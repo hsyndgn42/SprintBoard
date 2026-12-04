@@ -26,6 +26,7 @@
         <span class="active-label">SPRINT HAZIRLIĞI</span><h2>Aktif sprint yok</h2><p class="sprint-goal">Yeni dönemi Sprintler sayfasından planlayabilirsin.</p><a class="btn" routerLink="/sprints">Sprintleri aç →</a>
       }
     </section>
+    @if (!auth.isTest()) {
     <section class="card capacity-panel" aria-label="Ekip kapasitesi">
       <div class="section-head"><h2>Ekip kapasitesi</h2><span class="unit">SAAT</span></div>
       <div class="calendar-capacity"><div><small>Bugün <span>· çekirdek</span></small><strong>{{ number(view.todayCapacityHours) }}</strong></div><div><small>Bu ay <span>· çekirdek</span></small><strong>{{ number(view.monthCapacityHours) }}</strong></div></div>
@@ -34,6 +35,7 @@
       } @else { <p class="no-capacity">Sprint kapasitesi, aktif dönem başladığında görünür.</p> }
       <details class="capacity-method"><summary>Hesaplama kapsamı</summary><p>Günlük ve aylık kapasite yalnız çekirdek ekibi içerir; çalışma takvimi ve tarihli izinler düşülür. Tarihi bilinmeyen izinler yalnız sprint kapasitesinden düşer. Aktif sprint toplamına Support için ayrılan kapasite de dahildir; planlanan efor gerçekleşen süre değildir.</p></details>
     </section>
+    }
   </div>
   @if (view.activeSprint; as active) {
     @if (hasSignals) {
