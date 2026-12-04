@@ -8,6 +8,7 @@ labels:
     includeSelectors: false
 resources:
   - imagestream.yaml
+  - base-images.yaml
   - buildconfig.yaml
   - configmap.yaml
   - ca-bundle.yaml

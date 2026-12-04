@@ -16,8 +16,15 @@ spec:
     type: Docker
     dockerStrategy:
       dockerfilePath: Dockerfile
-      # Uncomment when the cluster can only reach internal package mirrors.
-      # buildArgs:
+      # Base images come from the copies in base-images.yaml (the namespace is part of the address).
+      buildArgs:
+        - name: UI_IMAGE
+          value: image-registry.openshift-image-registry.svc:5000/vibe-api-nt-dev/ubi9-nodejs-20:latest
+        - name: BUILD_IMAGE
+          value: image-registry.openshift-image-registry.svc:5000/vibe-api-nt-dev/ubi9-openjdk-21:latest
+        - name: RUNTIME_IMAGE
+          value: image-registry.openshift-image-registry.svc:5000/vibe-api-nt-dev/ubi9-openjdk-21-runtime:latest
+      # Add these as well when the cluster can only reach internal package mirrors:
       #   - name: NPM_REGISTRY
       #     value: https://nexus.example/repository/npm-proxy/
       #   - name: MAVEN_MIRROR_URL
