@@ -91,11 +91,13 @@ public class JiraPbiService {
   }
  }
 
- /** Matched on a word boundary so a key inside another word is never mistaken for a defect. */
+ /** Matched on a word boundary so a key inside another word is never mistaken for a defect. Several projects are comma separated. */
  static List<String> defectKeys(String title,String projectKey){
-  if(projectKey==null||!projectKey.matches("[A-Z][A-Z0-9]*"))return List.of();
+  var projects=new ArrayList<String>();
+  for(String p:(projectKey==null?"":projectKey).split(","))if(p.strip().matches("[A-Z][A-Z0-9]*"))projects.add(p.strip());
+  if(projects.isEmpty())return List.of();
   var found=new LinkedHashSet<String>();
-  var matcher=java.util.regex.Pattern.compile("(?<![A-Z0-9-])"+projectKey+"-[0-9]{1,10}(?![0-9-])").matcher(title.toUpperCase(Locale.ROOT));
+  var matcher=java.util.regex.Pattern.compile("(?<![A-Z0-9-])(?:"+String.join("|",projects)+")-[0-9]{1,10}(?![0-9-])").matcher(title.toUpperCase(Locale.ROOT));
   while(matcher.find())found.add(matcher.group());
   return List.copyOf(found);
  }
@@ -108,7 +110,7 @@ public class JiraPbiService {
   var body=new StringBuilder(criteria.isBlank()?"SprintBoard backlog kaydından açıldı; kabul kriteri girilmedi.":criteria);
   var keys=defectKeys(title,defaults.text("defectProjectKey","TDEF"));
   if(!keys.isEmpty()){
-   body.append("\n\nTest defect:");
+   body.append("\n\nDefect:");
    for(String key:keys)body.append("\n").append(key).append(" — ").append(config.baseUrl().replaceAll("/+$","")).append("/browse/").append(key);
   }
   return body.toString();

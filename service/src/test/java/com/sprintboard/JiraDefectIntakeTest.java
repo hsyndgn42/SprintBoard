@@ -28,7 +28,7 @@ class JiraDefectIntakeTest {
   configs=new JiraConfigStore(db,new JiraSecretVault("",folder.resolve("key").toString()));
   transport=mock(JiraTransport.class);workspace=mock(WorkspaceService.class);
   intake=new JiraDefectIntakeService(db,configs,transport,mapper,workspace,clock,false);
-  configs.save(new JiraConfigStore.Config("https://jira.local","VBCRF","","",  "",true,0,false,true,"vibe.fix"),"secret-pat");
+  configs.save(new JiraConfigStore.Config("https://jira.local","VBCRF","","",  "",true,0,false,true,"vibe.fix",""),"secret-pat");
  }
 
  void answer(String json)throws Exception{when(transport.get(anyString(),anyString(),eq("/rest/api/2/search"),anyMap())).thenReturn(mapper.readTree(json));}
@@ -44,8 +44,8 @@ class JiraDefectIntakeTest {
   db.update("INSERT INTO backlog_item(id,title,criteria,work_kind,type,state,estimated_hours,created_at,task_category,task_subtype,priority) VALUES('b-old','TDEF-2 elle eklenmiş','x','FEATURE','DEV','POOL',0,CURRENT_TIMESTAMP,'DEFECT','TEST_DEFECT','NORMAL')");
   assertEquals(1,intake.fetch().get("lastImported"));
   var captor=ArgumentCaptor.forClass(Map.class);
-  verify(transport).get(eq("https://jira.local"),eq("secret-pat"),eq("/rest/api/2/search"),captor.capture());
-  assertTrue(captor.getValue().get("jql").toString().contains("assignee = \"vibe.fix\""));
+  verify(transport,times(2)).get(eq("https://jira.local"),eq("secret-pat"),eq("/rest/api/2/search"),captor.capture());
+  for(var call:captor.getAllValues())assertTrue(call.get("jql").toString().contains("assignee = \"vibe.fix\""));
   var waiting=list();
   assertEquals(1,waiting.size());assertEquals("TDEF-1",waiting.getFirst().get("jiraKey"));assertEquals("HIGH",waiting.getFirst().get("severity"));
 
@@ -69,10 +69,23 @@ class JiraDefectIntakeTest {
  }
 
  @Test void turningTheIntakeOnNeedsTheAssignee(){
-  configs.save(new JiraConfigStore.Config("https://jira.local","VBCRF","","","",true,configs.load().version(),false,false,""),"");
+  configs.save(new JiraConfigStore.Config("https://jira.local","VBCRF","","","",true,configs.load().version(),false,false,"",""),"");
   var error=assertThrows(IllegalArgumentException.class,()->intake.intake(true,"admin"));
   assertTrue(error.getMessage().contains("kullanıcı"));
   assertFalse(configs.load().defectImportEnabled());
+ }
+
+ @Test void prodQueryResultsArePreselectedAsProdDefectsAndOneFailingQueryKeepsTheOther()throws Exception{
+  when(transport.get(anyString(),anyString(),eq("/rest/api/2/search"),anyMap())).thenAnswer(call->{
+   String jql=((Map<?,?>)call.getArgument(3)).get("jql").toString();
+   if(jql.contains("project = TDEF"))throw new IllegalStateException("Jira yanıt vermedi.");
+   return mapper.readTree("{\"total\":1,\"issues\":["+issue("DEF-5",205,"Prod çöküyor")+"]}");
+  });
+  var error=assertThrows(IllegalStateException.class,()->intake.fetch());
+  assertTrue(error.getMessage().startsWith("Test defect sorgusu"));
+  var row=list().getFirst();
+  assertEquals("PROD",row.get("kind"));assertEquals("PROD_DEFECT",row.get("taskSubtype"));assertEquals("PROD",row.get("environment"));
+  assertEquals(List.of("TDEF-1","DEF-5"),JiraPbiService.defectKeys("TDEF-1 ve DEF-5 aynı hata, XDEF-9 değil","TDEF,DEF"));
  }
 
  @SuppressWarnings("unchecked") List<Map<String,Object>> list(){return (List<Map<String,Object>>)intake.list("WAITING",0).get("items");}

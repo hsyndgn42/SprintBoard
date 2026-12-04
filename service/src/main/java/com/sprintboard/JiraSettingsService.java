@@ -16,7 +16,7 @@ public class JiraSettingsService {
   var c=configs.load();
   var status=new LinkedHashMap<String,Object>();
   status.put("baseUrl",c.baseUrl());status.put("projectKey",c.projectKey());status.put("boardId",c.boardId());
-  status.put("defectJql",c.defectJql());status.put("defectImportEnabled",c.defectImportEnabled());status.put("defectAssignee",c.defectAssignee());status.put("fieldDefaults",c.fieldDefaults());
+  status.put("defectJql",c.defectJql());status.put("prodDefectJql",c.prodDefectJql());status.put("defectImportEnabled",c.defectImportEnabled());status.put("defectAssignee",c.defectAssignee());status.put("fieldDefaults",c.fieldDefaults());
   status.put("enabled",c.enabled());status.put("version",c.version());status.put("patConfigured",c.patConfigured());
   return status;
  }
@@ -24,7 +24,7 @@ public class JiraSettingsService {
  public Map<String,Object> save(Map<String,Object> input){
   String fields=text(input,"fieldDefaults");
   if(!fields.isEmpty()){try{mapper.readTree(fields);}catch(Exception e){throw new IllegalArgumentException("Alan varsayılanları geçerli bir JSON olmalı.");}}
-  var next=new JiraConfigStore.Config(text(input,"baseUrl"),text(input,"projectKey"),text(input,"boardId"),text(input,"defectJql"),fields,flag(input,"enabled"),number(input,"version"),false,flag(input,"defectImportEnabled"),text(input,"defectAssignee"));
+  var next=new JiraConfigStore.Config(text(input,"baseUrl"),text(input,"projectKey"),text(input,"boardId"),text(input,"defectJql"),fields,flag(input,"enabled"),number(input,"version"),false,flag(input,"defectImportEnabled"),text(input,"defectAssignee"),text(input,"prodDefectJql"));
   String pat=text(input,"pat");
   int version=configs.save(next,pat);
   // A mandatory field nobody knew about fails every subtask until it is configured here, so

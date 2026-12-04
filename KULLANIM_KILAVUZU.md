@@ -502,7 +502,7 @@ Her iki entegrasyon da admin tarafından **Ayarlar → Entegrasyonlar** altında
 1. Jira’da profil menüsündeki **Personal Access Tokens** bölümünden bir kişisel erişim tokenı oluşturun.
 2. **Ayarlar → Entegrasyonlar → Jira bağlantısı** içinde Jira adresini (`https://…`), proje anahtarını, isteğe bağlı board kimliğini ve tokenı girin.
 3. **Bağlantıyı test et** ile bağlanan kullanıcıyı, projeyi ve alt görev tiplerini kontrol edin. Test sonucunda listelenen alt görev tiplerinin id’lerini ve zorunlu alanları **Alan varsayılanları** JSON’undaki `subtaskTypeByCategory` ve `subtaskExtraFields` eşlemelerine yazın.
-4. **Defect çekme** bölümünde **Defect JQL sorgusu** (varsayılan: TDEF projesinde durumu Open olan defect’ler) ve defect’lerin atandığı **Jira kullanıcı adını** girin. Sorgu sizin tokenınızla çalışır; göremediğiniz kayıt gelmez.
+4. **Defect çekme** bölümünde defect’lerin atandığı **Jira kullanıcı adını**, **Test defect sorgusunu** (varsayılan: TDEF projesinde durumu Open olanlar) ve **Prod defect sorgusunu** (varsayılan: DEF projesinde durumu Open olanlar) girin. Sorgular sizin tokenınızla çalışır; göremediğiniz kayıt gelmez.
 5. **Jira entegrasyonunu etkinleştir** seçip **Kaydet**.
 
 Etkinleştirildikten sonra:
@@ -513,7 +513,7 @@ Etkinleştirildikten sonra:
 
 ### Jira defect kuyruğu
 
-**Backlog → Jira defect'leri** bölümündeki **Aktif** düğmesiyle defect çekmeyi açın. Uygulama 10 dakikada bir, JQL sorgusuna uyan ve ayarlardaki kullanıcıya atanmış defect’leri onay kuyruğuna alır; **Şimdi çek** beklemeden çalıştırır. Kuyrukta, reddedilmiş veya backlog başlığında anahtarı geçen bir defect ikinci kez alınmaz.
+**Backlog → Jira defect'leri** bölümündeki **Aktif** düğmesiyle defect çekmeyi açın. Uygulama 10 dakikada bir, iki sorgudan birine uyan ve ayarlardaki kullanıcıya atanmış defect’leri onay kuyruğuna alır; prod sorgusundan gelenler kuyrukta “Prod defect” olarak işaretlenir ve Prod Defect türüyle önerilir. Sorgulardan biri hata verirse diğeri yine çalışır; **Şimdi çek** beklemeden çalıştırır. Kuyrukta, reddedilmiş veya backlog başlığında anahtarı geçen bir defect ikinci kez alınmaz.
 
 Admin defect türünü, önemi, ortamı, eforu ve hedefi (Backlog veya aktif sprint) kontrol edip onaylar. Oluşan işin başlığı Jira anahtarıyla başlar (`TDEF-123 …`), kabul kriterinde Jira bağlantısı ve TC görev numarası bulunur. Önem ve ortam Jira’daki öncelik ve “case found in” alanından önerilir; ortam alanı için **Alan varsayılanları** JSON’una `defectCaseFoundInFieldId` yazılabilir. Kuyruk pasife alındığında mevcut kayıtlar silinmez, yalnız yeni çekme durur.
 

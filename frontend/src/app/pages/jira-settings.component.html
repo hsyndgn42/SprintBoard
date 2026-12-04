@@ -20,11 +20,11 @@
       </section>
 
       <section class="settings-block" aria-labelledby="jira-defect-title">
-        <div class="block-heading"><h3 id="jira-defect-title">Defect çekme</h3><p>Bu sorguya uyan ve aşağıdaki kullanıcıya atanmış defect'ler 10 dakikada bir Backlog sayfasındaki Jira defect onay kuyruğuna düşer.</p></div>
+        <div class="block-heading"><h3 id="jira-defect-title">Defect çekme</h3><p>Bu sorgulara uyan ve aşağıdaki kullanıcıya atanmış defect'ler 10 dakikada bir Backlog sayfasındaki Jira defect onay kuyruğuna düşer.</p></div>
         <label class="field">Defect'lerin atandığı Jira kullanıcısı<input name="jiraDefectAssignee" [(ngModel)]="defectAssignee" maxlength="100" placeholder="Jira kullanıcı adı (ör. vibe.fix)"></label>
-        <label class="sr-only" for="jira-defect-jql">Defect JQL sorgusu</label>
-        <textarea id="jira-defect-jql" name="jiraDefectJql" [(ngModel)]="defectJql" rows="3" maxlength="2000" spellcheck="false"></textarea>
-        <p class="hint">Sorguya "assignee = kullanıcı" koşulu otomatik eklenir; varsayılan sorgu yalnız Open durumundaki kayıtları alır. Kuyruğa bir kez düşen ya da anahtarı bir backlog başlığında geçen defect tekrar alınmaz. Sorguyu kendi tokenınız çalıştırır; göremediğiniz kayıt gelmez.</p>
+        <label class="field">Test defect sorgusu (JQL)<textarea id="jira-defect-jql" name="jiraDefectJql" [(ngModel)]="defectJql" rows="3" maxlength="2000" spellcheck="false"></textarea></label>
+        <label class="field">Prod defect sorgusu (JQL)<textarea id="jira-prod-defect-jql" name="jiraProdDefectJql" [(ngModel)]="prodDefectJql" rows="3" maxlength="2000" spellcheck="false"></textarea></label>
+        <p class="hint">İki sorguya da "assignee = kullanıcı" koşulu otomatik eklenir; prod sorgusundan gelenler Prod Defect olarak önerilir. Varsayılan sorgular yalnız Open durumundaki kayıtları alır. Kuyruğa bir kez düşen ya da anahtarı bir backlog başlığında geçen defect tekrar alınmaz. Sorguları kendi tokenınız çalıştırır; göremediğiniz kayıt gelmez.</p>
         <label class="check"><input type="checkbox" name="jiraDefectImport" [(ngModel)]="defectImportEnabled"> Jira'dan defect çekmeyi etkinleştir</label>
       </section>
 

@@ -2,7 +2,7 @@ import {Component,ChangeDetectorRef,inject,OnInit,OnDestroy,output} from '@angul
 import {FormsModule} from '@angular/forms';
 import {ApiService,Overview,ProductSettings,RoadmapItem,SprintSummary,Sprint,Task} from '../api.service';
 
-interface Entry {id:string;jiraKey:string;summary:string;description:string;tcTaskId:string;caseFoundIn:string;jiraStatus:string;jiraPriority:string;reporterName:string;fetchedAt:string;status:string;decidedAt:string;decidedBy:string;decisionNote:string;backlogId:string;sprintId:string;url:string;severity:string;environment:string}
+interface Entry {id:string;jiraKey:string;summary:string;description:string;tcTaskId:string;caseFoundIn:string;jiraStatus:string;jiraPriority:string;reporterName:string;fetchedAt:string;status:string;decidedAt:string;decidedBy:string;decisionNote:string;backlogId:string;sprintId:string;url:string;severity:string;environment:string;kind:string;taskSubtype:string}
 interface Intake {enabled:boolean;ready:boolean;assignee:string;jql:string;lastRunAt:string;lastImported:number;lastError:string}
 interface Inbox {items:Entry[];total:number;pending:number;intake:Intake}
 
@@ -15,7 +15,7 @@ interface Inbox {items:Entry[];total:number;pending:number;intake:Intake}
  @if(data.intake.lastError){<p class="notice warn">Son çekme başarısız: {{data.intake.lastError}}</p>}
  <div class="toolbar ui-filter-rail"><select aria-label="Jira defect kuyruk görünümü" [(ngModel)]="filter" (ngModelChange)="changeFilter()"><option value="WAITING">Onay bekleyen</option><option value="APPROVED">Onaylanan</option><option value="REJECTED">Reddedilen</option><option value="ALL">Tümü</option></select><button class="btn small" [disabled]="busy" (click)="load()">Yenile</button></div>
  @if(!data.items.length){<p class="muted">Bu görünümde Jira defect'i yok.</p>}
- @for(p of data.items;track p.id){<article class="entry"><button class="entry-head" (click)="toggle(p)" [attr.aria-expanded]="selected?.id===p.id"><span><strong>{{p.jiraKey}} · {{p.summary||'Başlık yok'}}</strong><small>{{p.jiraStatus}} · {{p.jiraPriority||'Öncelik yok'}}@if(p.reporterName){ · {{p.reporterName}}}</small></span><span class="status" [class.done]="p.status==='APPROVED'">{{label(p.status)}}</span></button>
+ @for(p of data.items;track p.id){<article class="entry"><button class="entry-head" (click)="toggle(p)" [attr.aria-expanded]="selected?.id===p.id"><span><strong>{{p.jiraKey}} · {{p.summary||'Başlık yok'}}</strong><small>{{p.kind==='PROD'?'Prod defect':'Test defect'}} · {{p.jiraStatus}} · {{p.jiraPriority||'Öncelik yok'}}@if(p.reporterName){ · {{p.reporterName}}}</small></span><span class="status" [class.done]="p.status==='APPROVED'">{{label(p.status)}}</span></button>
  @if(selected?.id===p.id){<div class="entry-body"><p class="muted">{{time(p.fetchedAt)}} alındı@if(p.tcTaskId){ · TC {{p.tcTaskId}}}@if(p.caseFoundIn){ · Bulunduğu ortam {{p.caseFoundIn}}}</p>
  @if(p.description){<pre>{{p.description}}</pre>}<a [href]="p.url" target="_blank" rel="noopener noreferrer">Jira'da aç ↗</a>
  @if(p.status==='PENDING'){
@@ -53,7 +53,7 @@ export class JiraDefectInboxComponent implements OnInit,OnDestroy {
  ngOnDestroy(){this.destroyed=true;clearInterval(this.timer);}
  refresh(){if(!this.destroyed)this.cdr.detectChanges();}
  changeFilter(){this.page=0;this.selected=null;void this.load();}
- toggle(p:Entry){if(this.busy)return;if(this.selected?.id===p.id){this.selected=null;this.refresh();return;}this.selected=p;this.subtype=p.environment==='PROD'?'PROD_DEFECT':'TEST_DEFECT';this.severity=p.severity;this.environment=p.environment;this.target='BACKLOG';this.size='';this.points=null;this.hours=0;this.roadmapId='';this.reserveTaskId='';this.note='';this.confirmed=false;this.error='';this.refresh();}
+ toggle(p:Entry){if(this.busy)return;if(this.selected?.id===p.id){this.selected=null;this.refresh();return;}this.selected=p;this.subtype=p.taskSubtype||'TEST_DEFECT';this.severity=p.severity;this.environment=p.environment;this.target='BACKLOG';this.size='';this.points=null;this.hours=0;this.roadmapId='';this.reserveTaskId='';this.note='';this.confirmed=false;this.error='';this.refresh();}
  cancel(){this.selected=null;this.refresh();}
  async load(){if(this.loading||this.busy)return;this.loading=true;const filter=this.filter,page=this.page;try{const [data,overview,settings,roadmap]=await Promise.all([this.api.get<Inbox>('/admin/jira/defects?filter='+filter+'&page='+page),this.api.get<Overview>('/overview'),this.api.get<ProductSettings>('/settings'),this.api.get<RoadmapItem[]>('/roadmap')]);if(filter===this.filter&&page===this.page){this.data=data;this.roadmap=roadmap;if(!this.selected){this.active=overview.activeSprint||null;this.reserves=this.active?(await this.api.get<Sprint>('/sprints/'+encodeURIComponent(this.active.id))).items.filter(t=>t.taskCategory==='BAU'&&t.taskSubtype==='DEFECT_SUPPORT'):[];}this.settings=settings;}}catch(e){this.error=String(e);}finally{this.loading=false;this.refresh();if(filter!==this.filter||page!==this.page)void this.load();}}
  async setIntake(enabled:boolean){await this.act(async()=>{this.data.intake=await this.api.put<Intake>('/admin/jira/defects/intake',{enabled});return enabled?'Jira defect çekme aktif.':'Jira defect çekme pasife alındı; yeni defect alınmayacak.';});}

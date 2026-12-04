@@ -52,36 +52,45 @@ public class JiraDefectIntakeService {
   var c=configs.load();
   if(!active(c))throw new IllegalArgumentException("Jira defect çekme kapalı ya da Jira bağlantısı/atanan kullanıcı eksik.");
   lastRunAt=clock.instant().toString();
-  try{
-   var defaults=new JiraFieldDefaults(mapper,c.fieldDefaults());
-   String tcField=defaults.text("tcTaskFieldId","customfield_10356"),foundField=defaults.text("defectCaseFoundInFieldId","");
-   String fields="summary,description,status,priority,reporter,"+tcField+(foundField.isBlank()?"":","+foundField);
-   String token=configs.token(),jql=query(c.defectJql(),c.defectAssignee());
-   var known=new HashSet<String>(db.queryForList("SELECT jira_key FROM jira_defect_inbox",String.class));
-   var knownIds=new HashSet<Long>(db.queryForList("SELECT jira_issue_id FROM jira_defect_inbox",Long.class));
-   int imported=0;
-   for(int start=0;start<MAX_PER_RUN;start+=PAGE){
-    var page=transport.get(c.baseUrl(),token,"/rest/api/2/search",Map.of("jql",jql,"fields",fields,"startAt",String.valueOf(start),"maxResults",String.valueOf(PAGE)));
-    var issues=page.path("issues");
-    for(var issue:issues){
-     String key=issue.path("key").asText("");long id=issue.path("id").asLong(0);
-     if(key.isBlank()||id==0||known.contains(key)||knownIds.contains(id)||inBacklog(key))continue;
-     var f=issue.path("fields");
-     db.update("INSERT INTO jira_defect_inbox(id,jira_key,jira_issue_id,summary,description,tc_task_id,case_found_in,jira_status,jira_priority,reporter_name,fetched_at,status) VALUES(?,?,?,?,?,?,?,?,?,?,?,'PENDING')",
-       "jira-defect-"+UUID.randomUUID(),key,id,cut(f.path("summary").asText(""),500),f.path("description").asText(""),cut(plain(f.path(tcField)),60),cut(plain(foundField.isBlank()?null:f.path(foundField)),80),
-       cut(f.path("status").path("name").asText(""),60),cut(f.path("priority").path("name").asText(""),40),cut(f.path("reporter").path("displayName").asText(""),300),clock.instant().toString());
-     known.add(key);knownIds.add(id);imported++;
-    }
-    if(issues.size()<PAGE||start+PAGE>=page.path("total").asInt(0))break;
+  var known=new HashSet<String>(db.queryForList("SELECT jira_key FROM jira_defect_inbox",String.class));
+  var knownIds=new HashSet<Long>(db.queryForList("SELECT jira_issue_id FROM jira_defect_inbox",Long.class));
+  int imported=0;RuntimeException failure=null;var errors=new ArrayList<String>();
+  // Each query runs on its own: a project the token cannot see must not stop the other one.
+  for(String[] source:new String[][]{{"TEST",c.defectJql(),"Test defect sorgusu"},{"PROD",c.prodDefectJql(),"Prod defect sorgusu"}}){
+   try{imported+=fetch(c,source[0],source[1],known,knownIds);}
+   catch(RuntimeException e){
+    errors.add(source[2]+": "+(e.getMessage()==null?"çalıştırılamadı.":e.getMessage()));
+    if(failure==null)failure=e;
    }
-   lastImported=imported;lastError="";
-   return status();
-  }catch(RuntimeException e){
-   lastError=e.getMessage()==null?"Jira defect sorgusu çalıştırılamadı.":e.getMessage();
-   throw e;
   }
+  lastImported=imported;lastError=String.join(" · ",errors);
+  if(failure!=null)throw new IllegalStateException(lastError,failure);
+  return status();
  }
 
+ private int fetch(JiraConfigStore.Config c,String kind,String userJql,Set<String> known,Set<Long> knownIds){
+  if(userJql==null||userJql.isBlank())return 0;
+  var defaults=new JiraFieldDefaults(mapper,c.fieldDefaults());
+  String tcField=defaults.text("tcTaskFieldId","customfield_10356"),foundField=defaults.text("defectCaseFoundInFieldId","");
+  String fields="summary,description,status,priority,reporter,"+tcField+(foundField.isBlank()?"":","+foundField);
+  String token=configs.token(),jql=query(userJql,c.defectAssignee());
+  int imported=0;
+  for(int start=0;start<MAX_PER_RUN;start+=PAGE){
+   var page=transport.get(c.baseUrl(),token,"/rest/api/2/search",Map.of("jql",jql,"fields",fields,"startAt",String.valueOf(start),"maxResults",String.valueOf(PAGE)));
+   var issues=page.path("issues");
+   for(var issue:issues){
+    String key=issue.path("key").asText("");long id=issue.path("id").asLong(0);
+    if(key.isBlank()||id==0||known.contains(key)||knownIds.contains(id)||inBacklog(key))continue;
+    var f=issue.path("fields");
+    db.update("INSERT INTO jira_defect_inbox(id,jira_key,jira_issue_id,summary,description,tc_task_id,case_found_in,jira_status,jira_priority,reporter_name,fetched_at,status,defect_kind) VALUES(?,?,?,?,?,?,?,?,?,?,?,'PENDING',?)",
+      "jira-defect-"+UUID.randomUUID(),key,id,cut(f.path("summary").asText(""),500),f.path("description").asText(""),cut(plain(f.path(tcField)),60),cut(plain(foundField.isBlank()?null:f.path(foundField)),80),
+      cut(f.path("status").path("name").asText(""),60),cut(f.path("priority").path("name").asText(""),40),cut(f.path("reporter").path("displayName").asText(""),300),clock.instant().toString(),kind);
+    known.add(key);knownIds.add(id);imported++;
+   }
+   if(issues.size()<PAGE||start+PAGE>=page.path("total").asInt(0))break;
+  }
+  return imported;
+ }
  /** Defects were copied in by pasting the key into a backlog title before this queue existed. */
  private boolean inBacklog(String key){
   for(String title:db.queryForList("SELECT title FROM backlog_item WHERE UPPER(title) LIKE ?",String.class,"%"+key.toUpperCase(Locale.ROOT)+"%"))
@@ -101,7 +110,7 @@ public class JiraDefectIntakeService {
  public Map<String,Object> status(){
   var c=configs.load();var s=new LinkedHashMap<String,Object>();
   s.put("enabled",c.defectImportEnabled());s.put("ready",c.enabled()&&c.patConfigured()&&!c.defectAssignee().isBlank());
-  s.put("assignee",c.defectAssignee());s.put("jql",c.defectJql());
+  s.put("assignee",c.defectAssignee());s.put("jql",c.defectJql());s.put("prodJql",c.prodDefectJql());
   s.put("lastRunAt",lastRunAt);s.put("lastImported",lastImported);s.put("lastError",lastError);
   return s;
  }
@@ -114,12 +123,14 @@ public class JiraDefectIntakeService {
 
  private Map<String,Object> row(java.sql.ResultSet r,String baseUrl)throws java.sql.SQLException{
   var p=new LinkedHashMap<String,Object>();
-  for(String[] col:new String[][]{{"id","id"},{"jiraKey","jira_key"},{"summary","summary"},{"description","description"},{"tcTaskId","tc_task_id"},{"caseFoundIn","case_found_in"},{"jiraStatus","jira_status"},{"jiraPriority","jira_priority"},{"reporterName","reporter_name"},{"fetchedAt","fetched_at"},{"status","status"},{"decidedAt","decided_at"},{"decidedBy","decided_by"},{"decisionNote","decision_note"},{"backlogId","backlog_id"},{"taskId","task_id"},{"sprintId","sprint_id"}})
+  for(String[] col:new String[][]{{"id","id"},{"jiraKey","jira_key"},{"summary","summary"},{"description","description"},{"tcTaskId","tc_task_id"},{"caseFoundIn","case_found_in"},{"jiraStatus","jira_status"},{"jiraPriority","jira_priority"},{"reporterName","reporter_name"},{"fetchedAt","fetched_at"},{"status","status"},{"decidedAt","decided_at"},{"decidedBy","decided_by"},{"decisionNote","decision_note"},{"backlogId","backlog_id"},{"taskId","task_id"},{"sprintId","sprint_id"},{"kind","defect_kind"}})
    p.put(col[0],Objects.toString(r.getString(col[1]),"").strip());
+  if(p.get("kind").toString().isBlank())p.put("kind","TEST");
+  p.put("taskSubtype",p.get("kind").equals("PROD")?"PROD_DEFECT":"TEST_DEFECT");
   p.put("url",baseUrl+"/browse/"+p.get("jiraKey"));
   p.put("severity",severity(p.get("jiraPriority").toString()));
   String found=p.get("caseFoundIn").toString().toUpperCase(Locale.ROOT).replace("-","");
-  p.put("environment",ENVIRONMENTS.contains(found)?found:"OTHER");
+  p.put("environment",ENVIRONMENTS.contains(found)?found:p.get("kind").equals("PROD")?"PROD":"OTHER");
   return p;
  }
 
