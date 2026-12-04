@@ -1,0 +1,231 @@
+# Everything SprintBoard needs in its OpenShift namespace, in one file so it can be pasted into
+# the console's Import YAML screen (or applied with `oc apply -f`). The Secret is created
+# separately from secret.example.yaml and never committed.
+#
+# Namespace-specific values: the base image addresses in the BuildConfig (vibe-api-nt-dev),
+# the Git branch, and the proxy addresses in the ConfigMap.
+
+# --- Copies of the Dockerfile base images. Builds pull them from the cluster registry, which
+# fetches each layer from Red Hat once; pulling them from the internet on every build hung.
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: ubi9-nodejs-20
+spec:
+  tags:
+    - name: latest
+      from:
+        kind: DockerImage
+        name: registry.access.redhat.com/ubi9/nodejs-20:latest
+      referencePolicy:
+        type: Local
+---
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: ubi9-openjdk-21
+spec:
+  tags:
+    - name: latest
+      from:
+        kind: DockerImage
+        name: registry.access.redhat.com/ubi9/openjdk-21:latest
+      referencePolicy:
+        type: Local
+---
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: ubi9-openjdk-21-runtime
+spec:
+  tags:
+    - name: latest
+      from:
+        kind: DockerImage
+        name: registry.access.redhat.com/ubi9/openjdk-21-runtime:latest
+      referencePolicy:
+        type: Local
+---
+# --- The application image the BuildConfig produces.
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: sprintboard
+spec:
+  lookupPolicy:
+    # Lets the Deployment refer to "sprintboard:latest" without a registry host.
+    local: true
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata:
+  name: sprintboard
+spec:
+  # Each build keeps its own pod and ConfigMaps; keep only the recent ones.
+  successfulBuildsHistoryLimit: 2
+  failedBuildsHistoryLimit: 2
+  runPolicy: Serial
+  source:
+    type: Git
+    git:
+      uri: https://github.com/hsyndgn42/SprintBoard.git
+      ref: feature/oracle-db
+  strategy:
+    type: Docker
+    dockerStrategy:
+      dockerfilePath: Dockerfile
+      buildArgs:
+        - name: UI_IMAGE
+          value: image-registry.openshift-image-registry.svc:5000/vibe-api-nt-dev/ubi9-nodejs-20:latest
+        - name: BUILD_IMAGE
+          value: image-registry.openshift-image-registry.svc:5000/vibe-api-nt-dev/ubi9-openjdk-21:latest
+        - name: RUNTIME_IMAGE
+          value: image-registry.openshift-image-registry.svc:5000/vibe-api-nt-dev/ubi9-openjdk-21-runtime:latest
+        # Add these as well when the cluster can only reach internal package mirrors:
+        # - name: NPM_REGISTRY
+        #   value: https://nexus.example/repository/npm-proxy/
+        # - name: MAVEN_MIRROR_URL
+        #   value: https://nexus.example/repository/maven-public/
+  output:
+    to:
+      kind: ImageStreamTag
+      name: sprintboard:latest
+  # Explicit limits: the namespace default CPU limit (300m) is below the build's request.
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: "2"
+      memory: 3Gi
+  triggers:
+    - type: ConfigChange
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sprintboard-config
+data:
+  SPRING_PROFILES_ACTIVE: oracle
+  SPRINTBOARD_BIND_ADDRESS: 0.0.0.0
+  SPRINTBOARD_PORT: "4181"
+  # TLS ends at the Route; trust its X-Forwarded-* headers so redirects and cookies use https.
+  SERVER_FORWARDHEADERSSTRATEGY: framework
+  SERVER_SERVLET_SESSION_COOKIE_SECURE: "true"
+  SPRINTBOARD_CA_BUNDLE: /etc/sprintboard/ca/ca-bundle.crt
+  # Slack is reached through the cluster proxy. Hosts listed in NO_PROXY are called directly;
+  # the Oracle connection never uses this proxy.
+  HTTPS_PROXY: http://10.86.75.80:8080
+  NO_PROXY: .vodafone.local,.svc,.cluster.local,localhost,127.0.0.1
+---
+# OpenShift fills ca-bundle.crt with the cluster's trusted CAs (including the corporate root),
+# which the Jira and Confluence certificates are issued by.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sprintboard-trusted-ca
+  labels:
+    config.openshift.io/inject-trusted-cabundle: "true"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sprintboard
+  annotations:
+    # Rolls out a new pod whenever the BuildConfig pushes a new sprintboard:latest image.
+    image.openshift.io/triggers: >-
+      [{"from":{"kind":"ImageStreamTag","name":"sprintboard:latest"},"fieldPath":"spec.template.spec.containers[?(@.name==\"sprintboard\")].image"}]
+spec:
+  # Exactly one instance: Slack Socket Mode, the Jira worker, scheduled jobs and the in-memory
+  # page cache all assume they are the only writer.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: sprintboard
+  template:
+    metadata:
+      labels:
+        app: sprintboard
+    spec:
+      containers:
+        - name: sprintboard
+          image: sprintboard:latest
+          ports:
+            - name: http
+              containerPort: 4181
+          envFrom:
+            - configMapRef:
+                name: sprintboard-config
+            - secretRef:
+                name: sprintboard-secrets
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: trusted-ca
+              mountPath: /etc/sprintboard/ca
+              readOnly: true
+          resources:
+            requests:
+              cpu: 250m
+              memory: 768Mi
+            limits:
+              cpu: "1"
+              memory: 1536Mi
+          startupProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 10
+            failureThreshold: 36
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 30
+            failureThreshold: 4
+      volumes:
+        # Only restore safety copies land here; data lives in Oracle and keys come from the Secret.
+        - name: data
+          emptyDir: {}
+        - name: trusted-ca
+          configMap:
+            name: sprintboard-trusted-ca
+            optional: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sprintboard
+spec:
+  selector:
+    app: sprintboard
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: sprintboard
+  annotations:
+    # The default router timeout is 30 s; the first (uncached) load of a report page on the
+    # remote Oracle can take minutes.
+    haproxy.router.openshift.io/timeout: 300s
+spec:
+  # Host is left empty so the cluster assigns its default; set it to a fixed name if needed.
+  to:
+    kind: Service
+    name: sprintboard
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect

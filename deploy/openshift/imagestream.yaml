@@ -1,8 +1,0 @@
-apiVersion: image.openshift.io/v1
-kind: ImageStream
-metadata:
-  name: sprintboard
-spec:
-  lookupPolicy:
-    # Lets the Deployment refer to "sprintboard:latest" without a registry host.
-    local: true

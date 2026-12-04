@@ -4,7 +4,7 @@
 # Optional build arguments for networks that only reach internal mirrors:
 #   NPM_REGISTRY      e.g. https://nexus.example/repository/npm-proxy/
 #   MAVEN_MIRROR_URL  e.g. https://nexus.example/repository/maven-public/
-# The base images can come from a nearer registry instead (see deploy/openshift/base-images.yaml).
+# The base images can come from a nearer registry instead (see deploy/openshift/sprintboard.yaml).
 ARG UI_IMAGE=registry.access.redhat.com/ubi9/nodejs-20
 ARG BUILD_IMAGE=registry.access.redhat.com/ubi9/openjdk-21
 ARG RUNTIME_IMAGE=registry.access.redhat.com/ubi9/openjdk-21-runtime

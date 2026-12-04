@@ -1,8 +1,0 @@
-# OpenShift fills ca-bundle.crt with the cluster's trusted CAs (including the corporate root),
-# which Jira and Confluence certificates are issued by.
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: sprintboard-trusted-ca
-  labels:
-    config.openshift.io/inject-trusted-cabundle: "true"
