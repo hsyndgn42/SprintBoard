@@ -110,7 +110,18 @@ public class JiraTransport {
    }
   }catch(InterruptedException e){Thread.currentThread().interrupt();throw new IllegalStateException("Jira bağlantısı durduruldu.");}
   catch(IllegalStateException|IllegalArgumentException e){throw e;}
-  catch(Exception e){throw new IllegalStateException("Jira'ya bağlanılamadı. Ağ erişimini, sunucu adresini ve sertifika güvenini kontrol edin.");}
+  catch(Exception e){org.slf4j.LoggerFactory.getLogger(JiraTransport.class).warn("Jira {} {} failed: {}",method,path,e.toString());throw new IllegalStateException(reason(uri,e));}
+ }
+
+ /** Naming which step failed (name lookup, connection, certificate, timeout) usually points straight at the fix. */
+ static String reason(URI uri,Exception e){
+  String host=uri.getHost()==null?"":uri.getHost();
+  if(e instanceof java.net.UnknownHostException)return "Jira adresi çözülemedi: "+host+". Sunucu adını kontrol edin.";
+  if(e instanceof javax.net.ssl.SSLException)return "Jira sertifikasına güvenilmedi: "+host+". Kurumsal kök sertifikanın yüklü olduğunu kontrol edin.";
+  if(e instanceof java.net.ConnectException)return "Jira sunucusuna ulaşılamadı: "+host+". Ağ erişimini ve portu kontrol edin.";
+  if(e instanceof java.net.http.HttpConnectTimeoutException)return "Jira sunucusuna bağlantı kurulamadı (zaman aşımı): "+host+". Bu ortamdan sunucuya ağ erişimi olduğunu kontrol edin.";
+  if(e instanceof java.net.http.HttpTimeoutException)return "Jira zamanında yanıt vermedi: "+host+".";
+  return "Jira'ya bağlanılamadı: "+host+". Ağ erişimini, sunucu adresini ve sertifika güvenini kontrol edin.";
  }
 
  /** Serialises callers because Jira Data Center answers 429 above one request per second. */
