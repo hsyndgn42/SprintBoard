@@ -1,0 +1,35 @@
+<details appFold class="card card-pad inbox" [open]="!admin">
+ <summary class="section-head"><div><span class="eyebrow">İŞ TALEBİ</span><h2>{{admin?'Backlog talepleri':'Backlog taleplerim'}} <small>{{data.pending}} bekleyen</small></h2></div></summary>
+ <div class="toolbar ui-filter-rail"><select aria-label="Backlog talebi görünümü" [(ngModel)]="filter" (ngModelChange)="changeFilter()" [disabled]="busy"><option value="PENDING">Onay bekleyen</option><option value="APPROVED">Onaylanan</option><option value="REJECTED">Reddedilen</option><option value="ALL">Tümü</option></select><button class="btn small" [disabled]="busy||loading" (click)="load()">Yenile</button>
+ @if(!admin&&!formOpen){<button class="btn small primary" [disabled]="busy" (click)="openForm()">+ İş talebi</button>}</div>
+ <p class="data-note">{{admin?'Ekip üyelerinin önerdiği işler. Onayladığınızda backlog havuzuna eklenir; sprinte otomatik alınmaz.':'Backlog’a eklenmesini istediğiniz işi yazın. Yönetici onaylayınca iş havuzuna eklenir.'}}</p>
+ @if(formOpen){<div class="form-grid">
+  <label class="field">Başlık<input aria-label="Talep başlığı" [(ngModel)]="draft.title" maxlength="300" [disabled]="busy" (ngModelChange)="refresh()"></label>
+  <label class="field">Kapsam ve kabul ölçütü<textarea aria-label="Talep kapsamı" [(ngModel)]="draft.description" maxlength="8000" rows="4" [disabled]="busy" (ngModelChange)="refresh()"></textarea></label>
+  <div class="form-grid two"><label class="field">İş tipi<select aria-label="Talep iş tipi" [(ngModel)]="draft.taskCategory" [disabled]="busy">@for(c of categories;track c){<option [value]="c">{{c}}</option>}</select></label>
+  <label class="field">Roadmap<select aria-label="Talep Roadmap" [(ngModel)]="draft.roadmapId" [disabled]="busy"><option value="">Bilmiyorum / bağlı değil</option>@for(r of roadmap;track r.id){<option [value]="r.id">{{r.referenceId?r.referenceId+' · ':''}}{{r.title}}</option>}</select></label></div>
+  <div class="toolbar"><button class="btn primary" [disabled]="busy||!draftReady" (click)="submit()">Onaya gönder</button><button class="btn" [disabled]="busy" (click)="formOpen=false;refresh()">Vazgeç</button></div>
+ </div>}
+ @for(p of data.items;track p.id){<article><button class="entry-head" [disabled]="busy" (click)="toggle(p)" [attr.aria-expanded]="selected?.id===p.id"><span><strong>{{p.title}}</strong><small>{{p.taskCategory}}@if(admin){ · {{p.requesterName||p.requester}}} · {{time(p.createdAt)}}</small></span><span class="status" [class.done]="p.status==='APPROVED'">{{label(p.status)}}</span></button>
+ @if(selected?.id===p.id){<div class="entry-body">
+ @if(admin&&p.status==='PENDING'){<div class="form-grid">
+  <label class="field">Başlık<input aria-label="Talep başlığı" [(ngModel)]="title" maxlength="300" [disabled]="busy" (ngModelChange)="refresh()"></label>
+  <label class="field">Kapsam ve kabul ölçütü<textarea aria-label="Talep kapsamı" [(ngModel)]="description" maxlength="8000" rows="4" [disabled]="busy" (ngModelChange)="refresh()"></textarea></label>
+  <div class="form-grid two"><label class="field">İş tipi<select [(ngModel)]="category" [disabled]="busy" (ngModelChange)="categoryChanged()">@for(c of categories;track c){<option [value]="c">{{c}}</option>}</select></label>
+  <label class="field">Alt kırılım<select [(ngModel)]="subtype" [disabled]="busy" (ngModelChange)="refresh()"><option value="">{{category==='TEST'||category==='BAU'?'Seçin':'Alt kırılım yok'}}</option>@for(s of options;track s.code){<option [value]="s.code">{{s.label}}</option>}</select></label>
+  @if(settings?.estimationMode==='POINTS_AND_HOURS'){<label class="field">Story Point<input type="number" min="0.1" step="0.5" [(ngModel)]="points" [disabled]="busy" (ngModelChange)="refresh()"></label>}@else{<label class="field">Size<select aria-label="Talep Size" [(ngModel)]="size" [disabled]="busy" (ngModelChange)="refresh()"><option value="">Seçin</option><option value="X-SMALL">X-Small</option><option value="SMALL">Small</option><option value="MEDIUM">Medium</option><option value="LARGE">Large</option><option value="X-LARGE">X-Large</option></select></label>}
+  <label class="field">Tahmini efor (saat)<input type="number" min="0" max="10000" step="0.25" [(ngModel)]="hours" [disabled]="busy" (ngModelChange)="refresh()"></label></div>
+  <label class="field">Roadmap<select aria-label="Talep Roadmap" [(ngModel)]="roadmapId" [disabled]="busy"><option value="">Roadmap hedefine bağlı değil</option>@for(r of roadmap;track r.id){<option [value]="r.id">{{r.referenceId?r.referenceId+' · ':''}}{{r.title}}</option>}</select></label>
+  <label class="field">Karar gerekçesi<textarea aria-label="Karar gerekçesi" [(ngModel)]="note" rows="2" maxlength="1000" [disabled]="busy" (ngModelChange)="refresh()"></textarea></label>
+  <p class="data-note">Talep sahibi karar gerekçesini kendi talep listesinde görür. Reddederken gerekçe zorunludur.</p>
+  <div class="toolbar"><button class="btn primary" [disabled]="busy||!ready" (click)="decide('APPROVE')">Onayla ve backlog’a ekle</button><button class="btn" [disabled]="busy||!note.trim()" (click)="decide('REJECT')">Reddet</button><button class="btn" [disabled]="busy" (click)="selected=null;refresh()">Vazgeç</button></div>
+ </div>}@else{
+  <p style="white-space:pre-wrap">{{p.description}}</p>
+  @if(p.roadmapTitle){<p class="data-note">Roadmap: {{p.roadmapTitle}}</p>}
+  @if(p.status!=='PENDING'){<p>Karar veren: {{p.decidedBy}} · {{time(p.decidedAt)}}@if(p.decisionNote){ · {{p.decisionNote}}}</p>@if(p.backlogId){<button class="btn small" (click)="openItem.emit(p.backlogId)">Oluşturulan işe git →</button>}}
+ }
+ </div>}
+ </article>}@empty{<p class="muted">Bu görünümde talep yok.</p>}
+ @if(data.total>20){<nav class="toolbar" aria-label="Backlog talepleri sayfaları"><button class="btn small" [disabled]="page===0||busy||loading" (click)="page=page-1;selected=null;load()">Önceki</button><span>{{page+1}} / {{pages}}</span><button class="btn small" [disabled]="(page+1)*20>=data.total||busy||loading" (click)="page=page+1;selected=null;load()">Sonraki</button></nav>}
+ @if(error){<p class="notice warn" role="alert">{{error}}</p>}@if(message){<p class="inline-success" role="status">{{message}}</p>}
+</details>

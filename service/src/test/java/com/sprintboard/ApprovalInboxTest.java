@@ -61,7 +61,7 @@ class ApprovalInboxTest {
   @Test
   void emptyInstallationReportsEveryQueueAsZero() {
     assertEquals(0, total(), "nothing waiting must read as zero, not as missing data");
-    assertEquals(List.of("slack-defect", "jira-defect", "slack-backlog", "slack-overtime", "leave-request", "overtime-request"),
+    assertEquals(List.of("slack-defect", "jira-defect", "slack-backlog", "backlog-request", "slack-overtime", "leave-request", "overtime-request"),
         List.copyOf(counts().keySet()), "every queue is reported even when empty so the panel can stay stable");
     assertTrue(counts().values().stream().allMatch(count -> count == 0));
   }

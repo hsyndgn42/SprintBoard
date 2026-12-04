@@ -19,7 +19,7 @@ Uygulamanın günlük kullanımı, ilk ayarlar ve süreçler için: **[Kullanım
 | Slack | Defect, backlog isteği ve mesai mesajlarını onay kuyruğuna alma; günlük sprint özeti ve haftalık mesai raporu |
 | Jira | Backlog işlerinden PBI, sprint görevlerinden alt görev açma; Jira sprint/epic bağlantısı; atanmış açık defect'leri onay kuyruğuna çekme (aktif/pasif) |
 | Confluence | Sprint planı ve Backlog sayfalarını wikiye yayınlama |
-| Hesaplar | ADMIN/USER/TEST rolleri, yedek admin, kişisel veri (izin/mesai/kapasite) görünürlüğü, hesap–üye eşleştirme, giriş sınırlaması, şifre değiştirme, yerel admin kurtarma |
+| Hesaplar | ADMIN/USER/TEST rolleri, yedek admin, kullanıcıların onaylı backlog iş talepleri, kişisel veri (izin/mesai/kapasite) görünürlüğü, hesap–üye eşleştirme, giriş sınırlaması, şifre değiştirme, yerel admin kurtarma |
 | Yedek | Tam ZIP yedek (H2), taşınabilir JSON ürün verisi dışa/içe aktarımı |
 
 ## Gereksinimler

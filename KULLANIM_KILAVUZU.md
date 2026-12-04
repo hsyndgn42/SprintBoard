@@ -105,7 +105,7 @@ Slack, Jira ve Confluence isteğe bağlıdır; [Slack](#slack-kullanimi) ve [Jir
 | BAU | Düzenli operasyon işleri; durum takibi yerine otomatik Done kabul edilir. |
 | X destek | Kişinin destek katılımı; sayısal saat ve kapasite yükü değildir. |
 | ADMIN | Plan, atama, hesap ve ayar yönetir; herkes için doğrudan izin/mesai girebilir ve talepleri onaylar. |
-| Bağlı USER | Kendi atanmış işlerini ilerletir ve günlük ekler; kendi izin/mesai taleplerini admin onayına yollar. İzin, mesai, kapasite ve kişi raporlarında yalnız kendi bilgisini görür. |
+| Bağlı USER | Kendi atanmış işlerini ilerletir ve günlük ekler; kendi izin/mesai taleplerini ve backlog iş taleplerini admin onayına yollar. İzin, mesai, kapasite ve kişi raporlarında yalnız kendi bilgisini görür. |
 | TEST | Yalnız görüntüler; hiçbir şeyi değiştiremez ve talep gönderemez. İzin, mesai ve kapasite bilgilerini görmez. |
 
 Temel akış: **Roadmap hedefi → Backlog işi → Sprint görevi → Review ve kapanış**. Her işin roadmap bağlantısı zorunlu değildir. Genel BAU işlerini proje/feature set yerine **Genel türündeki BAU** hedefine bağlayın.
@@ -133,6 +133,12 @@ Roadmap durumu elle yönetilir. Bir hedefi tamamlandı yapmak bağlı işleri ve
 5. Kaydedin. İş havuzda görünür; bu aşamada kişi atamak zorunlu değildir.
 
 Kapsam ve kabul ölçütü, göreli tahmin veya bağımlılık eksiklikleri hazırlık uyarısı oluşturabilir. Sprinte alırken bunları düzeltin veya sunulan uyarıyı bilinçli olarak onaylayın.
+
+### Backlog iş talebi
+
+Kullanıcılar backlog’a doğrudan iş ekleyemez. **Backlog → Backlog taleplerim → + İş talebi** ile başlık, kapsam, iş tipi ve biliyorsa Roadmap hedefini yazıp **Onaya gönder** seçer. Talep, yöneticinin onay kuyruğuna düşer. Hesabın takım üyesine bağlı olması gerekmez; Test hesapları talep gönderemez.
+
+Yönetici **Backlog talepleri** listesinde talebi açar; başlığı ve kapsamı düzeltebilir, alt kırılım, Size/Story Point, efor ve Roadmap seçer, **Onayla ve backlog’a ekle** ile iş havuzuna ekler. Reddederken gerekçe zorunludur. Talep sahibi kararı ve gerekçeyi kendi listesinde görür.
 
 ### Görünüm seçimi
 

@@ -5,7 +5,7 @@ import java.util.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
-/** Work reaches an administrator through six independent queues spread over
+/** Work reaches an administrator through seven independent queues spread over
  *  three pages, so the only way to notice an arrival was to open each queue in
  *  turn. This read-only summary reports every queue that is waiting on a
  *  decision. Slack rows counted as waiting include INVALID: a badly formatted
@@ -23,6 +23,8 @@ public class ApprovalInboxService {
           "SELECT COUNT(*) FROM jira_defect_inbox WHERE status='PENDING'"),
       new Queue("slack-backlog", "Slack · iş isteği", "/backlog",
           "SELECT COUNT(*) FROM slack_backlog_inbox WHERE status IN ('PENDING','INVALID')"),
+      new Queue("backlog-request", "Backlog talebi", "/backlog",
+          "SELECT COUNT(*) FROM backlog_request WHERE status='PENDING'"),
       new Queue("slack-overtime", "Slack · mesai bildirimi", "/overtime",
           "SELECT COUNT(*) FROM slack_overtime_inbox WHERE status IN ('PENDING','INVALID')"),
       new Queue("leave-request", "İzin talebi", "/leaves",

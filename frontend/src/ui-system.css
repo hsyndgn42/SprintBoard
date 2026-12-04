@@ -215,11 +215,11 @@
   .main-content .week-options label { padding: 8px 12px; border: 1px solid #dfe7f0; border-radius: 8px; background: #fff; font-size: 12px; }
   .main-content .week-options label:has(input:checked) { background: #edf5ff; border-color: #b7d3f0; color: #195da8; }
   .main-content .request-row footer { padding-top: 16px; margin-top: 16px; border-top: 1px solid #e4eaf2; align-items: center; flex-wrap: wrap; }
-  .main-content :is(app-slack-inbox, app-jira-defect-inbox, app-slack-backlog-inbox, app-slack-overtime-inbox) .entry-head { padding: 18px 20px; min-height: 80px; }
-  .main-content :is(app-slack-inbox, app-jira-defect-inbox, app-slack-backlog-inbox, app-slack-overtime-inbox) .entry-head:hover { background: #f7faff; }
-  .main-content :is(app-slack-inbox, app-jira-defect-inbox, app-slack-backlog-inbox, app-slack-overtime-inbox) .entry-body { padding: 0 20px 20px; }
-  .main-content :is(app-slack-inbox, app-jira-defect-inbox, app-slack-backlog-inbox, app-slack-overtime-inbox) .entry-body > .page-actions { justify-content: flex-end; border-top: 1px solid #e4eaf2; padding-top: 16px; margin-top: 16px; }
-  .main-content :is(app-slack-inbox, app-jira-defect-inbox, app-slack-backlog-inbox, app-slack-overtime-inbox) select[aria-label] { min-height: 40px; font-size: 12px; }
+  .main-content :is(app-slack-inbox, app-jira-defect-inbox, app-slack-backlog-inbox, app-backlog-requests, app-slack-overtime-inbox) .entry-head { padding: 18px 20px; min-height: 80px; }
+  .main-content :is(app-slack-inbox, app-jira-defect-inbox, app-slack-backlog-inbox, app-backlog-requests, app-slack-overtime-inbox) .entry-head:hover { background: #f7faff; }
+  .main-content :is(app-slack-inbox, app-jira-defect-inbox, app-slack-backlog-inbox, app-backlog-requests, app-slack-overtime-inbox) .entry-body { padding: 0 20px 20px; }
+  .main-content :is(app-slack-inbox, app-jira-defect-inbox, app-slack-backlog-inbox, app-backlog-requests, app-slack-overtime-inbox) .entry-body > .page-actions { justify-content: flex-end; border-top: 1px solid #e4eaf2; padding-top: 16px; margin-top: 16px; }
+  .main-content :is(app-slack-inbox, app-jira-defect-inbox, app-slack-backlog-inbox, app-backlog-requests, app-slack-overtime-inbox) select[aria-label] { min-height: 40px; font-size: 12px; }
   .main-content details.section-fold > app-slack-inbox > .inbox { border: 0; box-shadow: none; padding: 0; margin: 0; }
   .main-content .person-record { padding: 16px 4px; }
   .main-content .person-values { display: flex; align-items: center; gap: 16px; }
