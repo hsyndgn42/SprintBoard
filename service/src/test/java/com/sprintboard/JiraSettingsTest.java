@@ -54,6 +54,8 @@ class JiraSettingsTest {
  @Test void buildsEncodedQueryAndTrimsTrailingSlash(){
   var uri=JiraTransport.endpoint("https://jira.local/","/rest/api/2/search",new LinkedHashMap<>(Map.of("jql","project = TDEF")));
   assertEquals("https://jira.local/rest/api/2/search?jql=project+%3D+TDEF",uri.toString());
+  // Sprint worklogs go through Tempo, so its path must pass the allowlist too.
+  assertEquals("https://jira.local/rest/tempo-timesheets/4/worklogs",JiraTransport.endpoint("https://jira.local",WorklogService.TEMPO,Map.of()).toString());
  }
 
  @Test void reportsFieldErrorsBecauseThatIsWhatMakesA400Fixable()throws Exception{
