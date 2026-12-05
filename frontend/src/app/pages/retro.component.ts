@@ -55,6 +55,20 @@ export class RetroComponent implements OnInit,OnDestroy {
      if(this.current(epoch)){this.actions=[action,...this.actions.filter(a=>a.id!==action.id)];this.formOpen=false;this.message='Retro aksiyonu kaydedildi.';}}
    catch(e){if(this.current(epoch))this.error=String(e);}finally{if(this.current(epoch)){this.saving=false;this.refresh();}}
  }
+ /** One click for the most common edit, closing an action, without opening the form. */
+ async complete(action:RetroAction){
+   if(this.saving||!this.auth.isAdmin())return;const epoch=this.epoch;this.saving=true;this.error='';this.message='';
+   const body={title:action.title,description:action.description,ownerId:action.ownerId||null,dueDate:action.dueDate||null,status:'DONE',backlogId:action.backlogId||null,version:action.version};
+   try{const result=await this.api.put<RetroAction>('/retro/actions/'+encodeURIComponent(action.id),body);if(this.current(epoch)){this.actions=this.actions.map(a=>a.id===result.id?result:a);this.message='Aksiyon tamamlandı.';}}
+   catch(e){if(this.current(epoch))this.error=String(e);}finally{if(this.current(epoch)){this.saving=false;this.refresh();}}
+ }
+ async remove(action:RetroAction){
+   if(this.saving||!this.auth.isAdmin())return;
+   if(!confirm(`"${action.title}" aksiyonu silinsin mi?`+(action.backlogId?' Bağlı backlog işi silinmez.':'')))return;
+   const epoch=this.epoch;this.saving=true;this.error='';this.message='';
+   try{await this.api.delete('/retro/actions/'+encodeURIComponent(action.id));if(this.current(epoch)){this.actions=this.actions.filter(a=>a.id!==action.id);this.message='Aksiyon silindi.';}}
+   catch(e){if(this.current(epoch))this.error=String(e);}finally{if(this.current(epoch)){this.saving=false;this.refresh();}}
+ }
  openBacklog(action:RetroAction){if(this.saving)return;this.linking=action;this.error='';this.backlogDraft={taskCategory:'DEV',taskSubtype:null,size:'',storyPoints:null,estimatedHours:0};this.refresh();}
  categoryChanged(category:TaskCategory){this.backlogDraft.taskCategory=category;this.backlogDraft.taskSubtype=defaultTaskSubtype(category);this.refresh();}
  async createBacklog(){

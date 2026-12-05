@@ -94,6 +94,7 @@ public class ApiController {
   @PostMapping("/retro/actions") public ResponseEntity<?> createRetroAction(@RequestBody Map<String,Object> input){return ResponseEntity.status(201).body(retroActions.create(input));}
   @PutMapping("/retro/actions/{id}") public ResponseEntity<?> updateRetroAction(@PathVariable String id,@RequestBody Map<String,Object> input){return found(retroActions.update(id,input));}
   @PostMapping("/retro/actions/{id}/backlog") public ResponseEntity<?> retroBacklog(@PathVariable String id,@RequestBody Map<String,Object> input){return found(retroActions.createBacklog(id,input));}
+  @DeleteMapping("/retro/actions/{id}") public ResponseEntity<?> deleteRetroAction(@PathVariable String id){return retroActions.delete(id)?ResponseEntity.noContent().build():ResponseEntity.notFound().build();}
   @GetMapping("/leaves") public Object leaves() { return viewer.own(workspace.leaves()); }
   @GetMapping("/calendar") public Object calendar() { return workspace.calendar().stream().filter(day->day.get("memberId")==null||viewer.sees(day.get("memberId"))).toList(); }
   @GetMapping("/sprints/{id}/capacity") public ResponseEntity<?> capacity(@PathVariable String id) { return found(viewer.own(workspace.capacity(id))); }

@@ -49,11 +49,23 @@ class RetroBoardTest {
     assertEquals(2, retro.list().size());
   }
 
+  @Test void dueDateRoundTripsAndActionsCanBeDeleted() {
+    var created = retro.create(new HashMap<>(Map.of("title","Tarihli","status","OPEN","dueDate","2026-12-20")));
+    assertEquals("2026-12-20", created.get("dueDate"));
+    var changed = new HashMap<String,Object>(created); changed.put("dueDate","2027-01-05");
+    assertEquals("2027-01-05", retro.update(created.get("id").toString(), changed).get("dueDate"));
+    assertTrue(retro.delete(created.get("id").toString()));
+    assertFalse(retro.delete(created.get("id").toString()));
+    assertTrue(retro.list().isEmpty());
+  }
+
   @Test void everyoneReadsButOnlyAdminsWrite() throws Exception {
     mvc.perform(get("/api/retro").with(user("t").roles("TEST"))).andExpect(status().isOk());
     mvc.perform(get("/api/retro/actions").with(user("u").roles("USER"))).andExpect(status().isOk());
     mvc.perform(put("/api/retro").with(user("u").roles("USER")).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isForbidden());
     mvc.perform(post("/api/retro/actions").with(user("u").roles("USER")).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isForbidden());
+    mvc.perform(delete("/api/retro/actions/x").with(user("u").roles("USER")).with(csrf())).andExpect(status().isForbidden());
+    mvc.perform(delete("/api/retro/actions/missing").with(user("a").roles("ADMIN")).with(csrf())).andExpect(status().isNotFound());
     mvc.perform(put("/api/retro").with(user("a").roles("ADMIN")).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{\"workedWell\":\"x\"}"))
         .andExpect(status().isOk()).andExpect(jsonPath("$.workedWell").value("x"));
   }

@@ -372,6 +372,7 @@ Retro sprint içinde bir sekme değil, sol menüde ayrı bir sayfadır (**Ürün
 
 - **Retro notları:** İyi gidenler, iyileştirilecekler ve serbest notlar ortak alanlardır. Admin düzenler ve **Retro notlarını kaydet** seçer; diğer kullanıcılar okur. Eski sürümde sprint bazında girilmiş notlar, ilk kayda kadar en yeni sprint üstte olacak şekilde birleştirilmiş gösterilir; kaydedince ortak not olur.
 - **Aksiyonlar:** Admin **+ Retro aksiyonu** ile başlık, açıklama, sorumlu, hedef tarih ve durum girer. Açık, devam eden, tamamlanan, geciken ve sorumlusu olmayan aksiyon sayıları üstte görünür; arama, durum, sorumlu ve “yalnız gecikenler” filtreleri vardır.
+- **Düzenleme ve silme:** Admin her aksiyonda **Aksiyonu düzenle** ile tarih, sorumlu ve durumu değiştirir; açık aksiyonu **Tamamlandı** ile tek tıkla kapatır; **Sil** ile kaldırır. Silinen aksiyona bağlı backlog işi silinmez.
 - **Backlog bağlantısı:** Aksiyon mevcut bir backlog işine bağlanabilir veya **Backlog işi oluştur** ile havuza yeni iş açılabilir. İş sprinte veya kişiye otomatik atanmaz; aksiyon durumu ile işin durumu ayrıdır.
 - Eski sürümde bir sprint altında açılmış aksiyonlarda **Kaynak sprint** bilgisi görünür. Eski `/sprints/…/retro` bağlantıları Retro sayfasına yönlenir.
 

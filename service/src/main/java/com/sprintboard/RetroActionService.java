@@ -59,7 +59,7 @@ public class RetroActionService {
        row.put("id",rs.getString("id"));row.put("sprintId",rs.getString("sprint_id"));row.put("sprintName",rs.getString("sprint_name"));
        row.put("title",rs.getString("title"));row.put("description",Objects.toString(rs.getString("description"),""));
        row.put("ownerId",rs.getString("owner_id"));row.put("ownerName",rs.getString("owner_name"));row.put("ownerActive",rs.getBoolean("owner_active"));
-       row.put("dueDate",rs.getString("due_date"));row.put("status",rs.getString("status"));row.put("backlogId",rs.getString("backlog_id"));
+       var due=rs.getDate("due_date");row.put("dueDate",due==null?null:due.toLocalDate().toString());row.put("status",rs.getString("status"));row.put("backlogId",rs.getString("backlog_id"));
        row.put("backlogTitle",rs.getString("backlog_title"));row.put("backlogState",rs.getString("backlog_state"));
        row.put("linkedSprintId",rs.getString("linked_sprint_id"));row.put("linkedTaskStatus",rs.getString("linked_task_status"));
        row.put("version",rs.getInt("version"));row.put("createdAt",rs.getString("created_at"));row.put("updatedAt",rs.getString("updated_at"));return row;
@@ -89,17 +89,19 @@ public class RetroActionService {
    String date=text(input,"dueDate");
    if(!date.isBlank())try{LocalDate parsed=LocalDate.parse(date);if(parsed.getYear()<1900||parsed.getYear()>9999)throw new IllegalArgumentException();}catch(Exception e){throw new IllegalArgumentException("Geçerli hedef tarih girin.");}
  }
+ /** Bound as a DATE: Oracle refuses a yyyy-MM-dd string under its session date format. */
+ private java.sql.Date dueDate(Map<String,Object> input){String value=text(input,"dueDate");return value.isBlank()?null:java.sql.Date.valueOf(LocalDate.parse(value));}
  private Object nullable(Map<String,Object> input,String key){String value=text(input,key);return value.isBlank()?null:value;}
  @Transactional public Map<String,Object> create(Map<String,Object> input){
    validate(input,null);String id="retro-"+UUID.randomUUID();
    jdbc.update("INSERT INTO retro_action(id,sprint_id,title,description,owner_id,due_date,status,backlog_id,created_at,updated_at) VALUES(?,NULL,?,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
-     id,text(input,"title"),text(input,"description"),nullable(input,"ownerId"),nullable(input,"dueDate"),text(input,"status"),nullable(input,"backlogId"));
+     id,text(input,"title"),text(input,"description"),nullable(input,"ownerId"),dueDate(input),text(input,"status"),nullable(input,"backlogId"));
    audit(id,"retro-action-created");return find(id);
  }
  @Transactional public Map<String,Object> update(String id,Map<String,Object> input){
    var row=lock(id);if(row==null)return null;version(input,row);validate(input,row);
    jdbc.update("UPDATE retro_action SET title=?,description=?,owner_id=?,due_date=?,status=?,backlog_id=?,version=version+1,updated_at=CURRENT_TIMESTAMP WHERE id=?",
-     text(input,"title"),text(input,"description"),nullable(input,"ownerId"),nullable(input,"dueDate"),text(input,"status"),nullable(input,"backlogId"),id);
+     text(input,"title"),text(input,"description"),nullable(input,"ownerId"),dueDate(input),text(input,"status"),nullable(input,"backlogId"),id);
    audit(id,"retro-action-updated");return find(id);
  }
  @Transactional public Map<String,Object> createBacklog(String id,Map<String,Object> input){
@@ -116,6 +118,11 @@ public class RetroActionService {
    String backlog=workspace.createBacklog(task).get("id").toString();
    jdbc.update("UPDATE retro_action SET backlog_id=?,version=version+1,updated_at=CURRENT_TIMESTAMP WHERE id=?",backlog,id);
    audit(id,"retro-backlog-created");return find(id);
+ }
+ @Transactional public boolean delete(String id){
+   // A backlog item created from the action is real work by now, so it stays.
+   if(jdbc.update("DELETE FROM retro_action WHERE id=?",id)==0)return false;
+   audit(id,"retro-action-deleted");return true;
  }
  private void audit(String id,String action){jdbc.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json) VALUES(CURRENT_TIMESTAMP,'retro-action',?,?,'{}')",id,action);}
 }
