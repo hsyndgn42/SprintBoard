@@ -42,7 +42,7 @@ class BackupServiceTest {
     ObjectNode old=mapper.valueToTree(backups.exportData());old.put("schemaVersion",33);BackupFixtureV41.removeMatching(old);assertNotNull(backups.preview(old));
     String id=workspace.createBacklog(Map.of("title","SAT test","size","SMALL","taskCategory","DEFECT","taskSubtype","TEST_DEFECT","defect",Map.of("severity","HIGH","environment","SAT","verification","NOT_CHECKED"))).get("id").toString();
     assertTrue(workspace.defectReports().stream().anyMatch(r->id.equals(r.get("id"))&&"SAT".equals(((Map<?,?>)r.get("defect")).get("environment"))));
-    ObjectNode current=mapper.valueToTree(backups.exportData());assertEquals(41,current.path("schemaVersion").asInt());
+    ObjectNode current=mapper.valueToTree(backups.exportData());assertEquals(42,current.path("schemaVersion").asInt());
     var preview=backups.preview(current);backups.restore(request(current,preview));assertEquals("SAT",jdbc.queryForObject("SELECT environment FROM defect_detail WHERE backlog_id=?",String.class,id));
   }
 
@@ -61,7 +61,7 @@ class BackupServiceTest {
   @Test @Transactional
   void companyLeaveRoundTripsAndVersionSixteenDoesNotInventEntitlementRules() {
     ObjectNode current=mapper.valueToTree(backups.exportData());
-    assertEquals(41, current.path("schemaVersion").asInt());
+    assertEquals(42, current.path("schemaVersion").asInt());
     ObjectNode old=current.deepCopy();((ObjectNode)old.path("tables")).remove("sprint_review_note");removeFlow(old);old.path("tables").path("leave_record").forEach(r->{((ObjectNode)r).remove("overtime_hours");((ObjectNode)r).remove("overtime_accounting");});((ObjectNode)old.path("tables")).remove("member_photo");old.put("schemaVersion",16);BackupFixtureV41.removeMatching(old);((ObjectNode)old.path("tables")).remove(java.util.List.of("task_activity","overtime_request","leave_request","defect_reserve_link"));((ObjectNode)old.path("tables")).remove("member_participation");((ObjectNode)old.path("tables")).remove("sprint_member_presence");((ObjectNode)old.path("tables")).remove("member_capacity_policy");((ObjectNode)old.path("tables")).remove("sprint_member_policy");
     old.path("tables").path("leave_record").forEach(row->((ObjectNode)row).remove("leave_type"));
     backups.restore(request(old,backups.preview(old)));
@@ -169,14 +169,18 @@ class BackupServiceTest {
   void retroActionsRoundTripAndOlderBackupsKeepFreeTextWithoutInventingOwners() {
     workspace.saveRetro("legacy-sprint-13",Map.of("actions","Original historical notes"));
     ObjectNode old=mapper.valueToTree(backups.exportData());old.path("tables").path("leave_record").forEach(row->((ObjectNode)row).remove("leave_type"));((ObjectNode)old.path("tables")).remove("sprint_review_note");removeFlow(old);old.path("tables").path("leave_record").forEach(r->{((ObjectNode)r).remove("overtime_hours");((ObjectNode)r).remove("overtime_accounting");});((ObjectNode)old.path("tables")).remove("member_photo");old.put("schemaVersion",15);BackupFixtureV41.removeMatching(old);((ObjectNode)old.path("tables")).remove(java.util.List.of("task_activity","overtime_request","leave_request","defect_reserve_link"));((ObjectNode)old.path("tables")).remove("member_participation");((ObjectNode)old.path("tables")).remove("sprint_member_presence");((ObjectNode)old.path("tables")).remove("member_capacity_policy");((ObjectNode)old.path("tables")).remove("sprint_member_policy");((ObjectNode)old.path("tables")).remove("retro_action");
-    var action=retroActions.create("legacy-sprint-13",Map.of("title","Retro backup","status","OPEN","dueDate","2026-09-30","ownerId","legacy-member-akin"));
-    retroActions.createBacklog("legacy-sprint-13",action.get("id").toString(),Map.of("version",0,"size","SMALL","taskCategory","DEV"));
+    retroActions.saveNotes(Map.of("workedWell","Board note"));
+    var action=retroActions.create(Map.of("title","Retro backup","status","OPEN","dueDate","2026-09-30","ownerId","legacy-member-akin"));
+    retroActions.createBacklog(action.get("id").toString(),Map.of("version",0,"size","SMALL","taskCategory","DEV"));
     ObjectNode snapshot=mapper.valueToTree(backups.exportData());
     backups.restore(request(old,backups.preview(old)));
-    assertTrue(retroActions.list("legacy-sprint-13").isEmpty());
+    assertTrue(retroActions.list().isEmpty());
+    // An older backup has no board, so the per-sprint notes show through again.
+    assertTrue(retroActions.notes().get("actions").toString().contains("Original historical notes"));
     assertEquals("Original historical notes",workspace.retro("legacy-sprint-13").get("actions"));
     backups.restore(request(snapshot,backups.preview(snapshot)));
     assertEquals(snapshot.path("tables").path("retro_action"),mapper.valueToTree(backups.exportData()).path("tables").path("retro_action"));
+    assertEquals("Board note",retroActions.notes().get("workedWell"));
     ObjectNode broken=snapshot.deepCopy();((ObjectNode)broken.path("tables").path("retro_action").get(0)).put("owner_id","missing");
     assertThrows(IllegalArgumentException.class,()->backups.preview(broken));
     ObjectNode invalid=snapshot.deepCopy();((ObjectNode)invalid.path("tables").path("retro_action").get(0)).put("status","INVALID");

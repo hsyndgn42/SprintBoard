@@ -47,7 +47,7 @@ class ReadModelCache extends OncePerRequestFilter implements ApplicationListener
   private static final ZoneId ZONE = ZoneId.of("Europe/Istanbul");
   // Only pages computed purely from the database; settings and integration status read live state.
   private static final Pattern CACHEABLE = Pattern.compile("/api/(overview|roadmap|backlog(/[^/]+/readiness)?|team(/[^/]+/(participation|capacity-policy))?"
-      + "|sprints(/[^/]+(/(capacity|retro|retro/actions|review-team|closure-preview))?)?"
+      + "|sprints(/[^/]+(/(capacity|review-team|closure-preview))?)?|retro(/actions)?"
       + "|reports(/[a-z-]+)?|leaves|calendar|overtime(/(entries|balances))?|task-subtypes|bau-templates)");
   // A safety net for anything the table tracking cannot see, such as edits made directly in the database.
   private static final long MAX_AGE_MS = TimeUnit.MINUTES.toMillis(15);

@@ -100,8 +100,8 @@ export interface WorkTypeReportRow {
   sprintId: string; sprintNumber: number; sprintName: string; sprintStatus: string;
   taskCategory: TaskCategory; taskSubtype: TaskSubtype; taskCount: number; effortHours: number; done: number; undone: number;
 }
-export interface RetroAction {id:string;sprintId:string;title:string;description:string;ownerId:string|null;ownerName:string|null;ownerActive:boolean;dueDate:string|null;status:'OPEN'|'IN_PROGRESS'|'DONE'|'CANCELLED';backlogId:string|null;backlogTitle:string|null;backlogState:string|null;linkedSprintId:string|null;linkedTaskStatus:string|null;version:number;createdAt:string;updatedAt:string}
-export interface Retro { sprintId: string; workedWell: string; improve: string; actions: string }
+export interface RetroAction {id:string;sprintId:string|null;sprintName:string|null;title:string;description:string;ownerId:string|null;ownerName:string|null;ownerActive:boolean;dueDate:string|null;status:'OPEN'|'IN_PROGRESS'|'DONE'|'CANCELLED';backlogId:string|null;backlogTitle:string|null;backlogState:string|null;linkedSprintId:string|null;linkedTaskStatus:string|null;version:number;createdAt:string;updatedAt:string}
+export interface Retro { workedWell: string; improve: string; actions: string; updatedAt?: string|null; merged?: boolean }
 export interface CalendarDay { id: string; date: string; title: string; memberId: string | null; memberName: string | null }
 export interface CapacityRow { hoursPerDay?:number; focusPercent?:number; memberId: string; memberName: string; role: string; workingDays: number; nonWorkingDays: number; leaveDays: number; allocatedDays: number; allocationExplicit: boolean; supportMember: boolean; overtimeHours: number; availableHours: number; plannedHours: number; remainingHours: number }
 

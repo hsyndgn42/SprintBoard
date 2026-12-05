@@ -25,7 +25,7 @@ class MemberPhotoTest {
  @Test void uploadReplaceRemoveAndBackupRoundTrip()throws Exception{
   String id=w.createMember(Map.of("name","Photo QA")).get("id").toString();var before=m.valueToTree(b.exportData()).path("tables");
   String photo=png(16,16);w.saveMemberPhoto(id,Map.of("photoDataUrl",photo));assertTrue(w.team().stream().filter(r->id.equals(r.get("id"))).findFirst().orElseThrow().get("photoDataUrl").toString().startsWith("data:image/png;base64,"));
-  var export=m.valueToTree(b.exportData());assertEquals(41, export.path("schemaVersion").asInt());assertNotNull(b.preview(export));
+  var export=m.valueToTree(b.exportData());assertEquals(42, export.path("schemaVersion").asInt());assertNotNull(b.preview(export));
   before.properties().forEach(e->{if(!e.getKey().equals("member_photo"))assertEquals(e.getValue(),export.path("tables").path(e.getKey()),e.getKey());});
   w.saveMemberPhoto(id,Map.of("photoDataUrl",png(32,32)));w.saveMemberPhoto(id,Map.of("photoDataUrl",""));assertNull(w.team().stream().filter(r->id.equals(r.get("id"))).findFirst().orElseThrow().get("photoDataUrl"));
   var p=b.preview(export);b.restore(m.valueToTree(Map.of("backup",export,"confirmation","GERİ YÜKLE","currentFingerprint",p.get("currentFingerprint"),"backupFingerprint",p.get("backupFingerprint"))));assertNotNull(w.team().stream().filter(r->id.equals(r.get("id"))).findFirst().orElseThrow().get("photoDataUrl"));

@@ -18,7 +18,6 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { ApiService, BacklogItem, BauTemplate, CapacityRow, ProductSettings, Sprint, SprintSummary, Task, TaskCategory, TaskSubtype, TeamMember, formatDate, statusText } from '../api.service';
 import { AuthService } from '../auth.service';
 import { SbStateComponent } from '../shared/sb-state.component';
-import { RetroComponent } from './retro.component';
 import { TASK_CATEGORIES, TASK_CATEGORY_COLORS, TASK_SUBTYPES, availableSubtypes, defaultTaskSubtype, taskCategoryLabel, taskSubtypeLabel } from '../task-taxonomy';
 import { SprintReviewComponent } from './sprint-review.component';
 import { DefectDialogComponent } from './defect-dialog.component';
@@ -122,7 +121,7 @@ export class SprintsComponent implements OnInit, OnDestroy {
 
 @Component({
   standalone: true,
-  imports: [FoldDirective,SprintEditDialogComponent,PlannedOvertimeListComponent,PlannedOvertimeDialogComponent,ListPagerComponent, WorkItemActionComponent,DefectReservesComponent,ReserveLinkComponent,ModalAccessibilityDirective, FormsModule, RouterLink, SprintJournalComponent, PlanningInsightsComponent, SprintBoardComponent, SprintReviewComponent, SprintAddDialogComponent, SprintCloseDialogComponent, DefectDialogComponent, RetroComponent, TaskRemoveDialogComponent, SbRowActionsComponent],
+  imports: [FoldDirective,SprintEditDialogComponent,PlannedOvertimeListComponent,PlannedOvertimeDialogComponent,ListPagerComponent, WorkItemActionComponent,DefectReservesComponent,ReserveLinkComponent,ModalAccessibilityDirective, FormsModule, RouterLink, SprintJournalComponent, PlanningInsightsComponent, SprintBoardComponent, SprintReviewComponent, SprintAddDialogComponent, SprintCloseDialogComponent, DefectDialogComponent, TaskRemoveDialogComponent, SbRowActionsComponent],
   template: `
     @if (sprint; as current) {
       <div class="page-head sprint-detail-head"><div><span class="eyebrow">SPRİNT DETAYI</span><h1>{{ current.name }}</h1><p>{{ current.goal || 'Sprint hedefi belirtilmedi.' }}</p></div>
@@ -160,7 +159,7 @@ export class SprintsComponent implements OnInit, OnDestroy {
       @else if (jira?.error) { <p class="notice" role="status">{{ jira?.error }}</p> }
       @else if (jiraSprintNote) { <p class="data-note" role="status">@if (jira?.boardUrl) { <a [href]="jira?.boardUrl" target="_blank" rel="noopener noreferrer">{{ jiraSprintNote }}</a> } @else { {{ jiraSprintNote }} }</p> }
       @if(current.closureFrozen){<p class="notice" data-testid="closure-frozen">Kapanış kaydı sabitlendi · {{ current.closedAt }}. Görevler, atamalar, kapasite ve tahmin yöntemi kapanış anını gösterir.</p>}
-      <nav class="subtabs" aria-label="Sprint alanları"><a [routerLink]="['/sprints', current.id, 'summary']" [class.active]="tab==='summary'">Özet</a><a [routerLink]="['/sprints', current.id, 'planning']" [class.active]="tab==='planning'">Planlama</a>@if(!auth.isTest()){<a [routerLink]="['/sprints', current.id, 'capacity']" [class.active]="tab==='capacity'">Kapasite</a>}<a [routerLink]="['/sprints', current.id, 'effort']" [class.active]="tab==='effort'">Efor matrisi</a><a [routerLink]="['/sprints', current.id, 'board']" [class.active]="tab==='board'">Pano</a><a [routerLink]="['/sprints', current.id, 'journal']" [class.active]="tab==='journal'">Sprint günlüğü</a><a [routerLink]="['/sprints', current.id, 'review']" [class.active]="tab==='review'">Review</a><a [routerLink]="['/sprints', current.id, 'retro']" [class.active]="tab==='retro'">Retro</a></nav>
+      <nav class="subtabs" aria-label="Sprint alanları"><a [routerLink]="['/sprints', current.id, 'summary']" [class.active]="tab==='summary'">Özet</a><a [routerLink]="['/sprints', current.id, 'planning']" [class.active]="tab==='planning'">Planlama</a>@if(!auth.isTest()){<a [routerLink]="['/sprints', current.id, 'capacity']" [class.active]="tab==='capacity'">Kapasite</a>}<a [routerLink]="['/sprints', current.id, 'effort']" [class.active]="tab==='effort'">Efor matrisi</a><a [routerLink]="['/sprints', current.id, 'board']" [class.active]="tab==='board'">Pano</a><a [routerLink]="['/sprints', current.id, 'journal']" [class.active]="tab==='journal'">Sprint günlüğü</a><a [routerLink]="['/sprints', current.id, 'review']" [class.active]="tab==='review'">Review</a></nav>
       @if(tab==='planning'||tab==='capacity'){@defer(on immediate){<app-planning-insights [items]="current.items" [rows]="capacityRows" [loaded]="capacityLoaded" [mode]="settings.estimationMode" [historical]="current.status==='completed'" [editable]="auth.isAdmin()&&current.status!=='completed'" (allocate)="openAllocation($event)" (assign)="openAssignments($event)" />}}
       @if (tab === 'capacity' && !auth.isTest()) {
         <section class="card card-pad"><div class="section-head"><div><span class="eyebrow">KİŞİ KAPASİTESİ</span><h2>Planlanan yük / kullanılabilir saat</h2></div></div>
@@ -198,8 +197,6 @@ export class SprintsComponent implements OnInit, OnDestroy {
         }
         @empty { <section class="card empty"><strong>Bu filtrede iş bulunamadı</strong><button class="btn" (click)="resetPlanningFilters()">Filtreleri temizle</button></section> }
         </div>
-      } @else if (tab === 'retro') {
-        <app-retro [sprintId]="current.id" />
       } @else if (tab === 'board') {
         @defer (on immediate) { <app-sprint-board [sprint]="current" [settings]="settings" [editable]="auth.isAdmin()" [busy]="saving" (statusChange)="changeStatus($event.task,$event.status)" (updated)="load(current.id)" /> } @placeholder { <div class="loading">Pano yükleniyor…</div> }
       } @else if(tab==='journal'){@defer(on immediate){<app-sprint-journal [sprint]="current" />}

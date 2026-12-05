@@ -41,7 +41,7 @@ public class ApiController {
     return value == null ? ResponseEntity.notFound().build() : ResponseEntity.ok(value);
   }
 
-@GetMapping("/health") public Map<String, Object> health() { return Map.of("status", "ok", "schemaVersion", 47, "backupSchemaVersion", 41); }
+@GetMapping("/health") public Map<String, Object> health() { return Map.of("status", "ok", "schemaVersion", 47, "backupSchemaVersion", 42); }
   @PutMapping("/sprints/{id}/flow") public ResponseEntity<?> configureFlow(@PathVariable String id,@RequestBody Map<String,Object> input){return found(workspace.configureFlow(id,input));}
   @PostMapping("/tasks/{id}/remove") public ResponseEntity<?> removeTask(@PathVariable String id,@RequestBody Map<String,Object> input){return found(workspace.removeTask(id,input));}
   @GetMapping("/reports/defect-reserves") public Object defectReserves(){return workspace.defectReserveReports();}
@@ -88,11 +88,12 @@ public class ApiController {
   @GetMapping("/backlog") public Object backlog() { return workspace.backlog(); }
   @GetMapping("/backlog/{id}/readiness") public ResponseEntity<?> readiness(@PathVariable String id) { return found(workspace.readiness(id)); }
   @GetMapping("/team") public Object team() { return workspace.team(); }
-  @GetMapping("/sprints/{id}/retro") public ResponseEntity<?> retro(@PathVariable String id) { return found(workspace.retro(id)); }
-  @GetMapping("/sprints/{sprint}/retro/actions") public ResponseEntity<?> retroActions(@PathVariable String sprint){return found(retroActions.list(sprint));}
-  @PostMapping("/sprints/{sprint}/retro/actions") public ResponseEntity<?> createRetroAction(@PathVariable String sprint,@RequestBody Map<String,Object> input){var result=retroActions.create(sprint,input);return result==null?ResponseEntity.notFound().build():ResponseEntity.status(201).body(result);}
-  @PutMapping("/sprints/{sprint}/retro/actions/{id}") public ResponseEntity<?> updateRetroAction(@PathVariable String sprint,@PathVariable String id,@RequestBody Map<String,Object> input){return found(retroActions.update(sprint,id,input));}
-  @PostMapping("/sprints/{sprint}/retro/actions/{id}/backlog") public ResponseEntity<?> retroBacklog(@PathVariable String sprint,@PathVariable String id,@RequestBody Map<String,Object> input){return found(retroActions.createBacklog(sprint,id,input));}
+  @GetMapping("/retro") public Object retro() { return retroActions.notes(); }
+  @PutMapping("/retro") public Object saveRetro(@RequestBody Map<String, Object> input) { return retroActions.saveNotes(input); }
+  @GetMapping("/retro/actions") public Object retroActions(){return retroActions.list();}
+  @PostMapping("/retro/actions") public ResponseEntity<?> createRetroAction(@RequestBody Map<String,Object> input){return ResponseEntity.status(201).body(retroActions.create(input));}
+  @PutMapping("/retro/actions/{id}") public ResponseEntity<?> updateRetroAction(@PathVariable String id,@RequestBody Map<String,Object> input){return found(retroActions.update(id,input));}
+  @PostMapping("/retro/actions/{id}/backlog") public ResponseEntity<?> retroBacklog(@PathVariable String id,@RequestBody Map<String,Object> input){return found(retroActions.createBacklog(id,input));}
   @GetMapping("/leaves") public Object leaves() { return viewer.own(workspace.leaves()); }
   @GetMapping("/calendar") public Object calendar() { return workspace.calendar().stream().filter(day->day.get("memberId")==null||viewer.sees(day.get("memberId"))).toList(); }
   @GetMapping("/sprints/{id}/capacity") public ResponseEntity<?> capacity(@PathVariable String id) { return found(viewer.own(workspace.capacity(id))); }
@@ -115,9 +116,6 @@ public class ApiController {
   @PostMapping("/admin/backups/restore") public Object restoreBackup(@RequestBody JsonNode input) { return backups.restore(input); }
   @PostMapping("/roadmap") public ResponseEntity<?> createRoadmap(@RequestBody Map<String, Object> input) {
     return ResponseEntity.status(201).body(workspace.createRoadmap(input));
-  }
-  @PutMapping("/sprints/{id}/retro") public ResponseEntity<?> saveRetro(@PathVariable String id, @RequestBody Map<String, Object> input) {
-    return found(workspace.saveRetro(id, input));
   }
   @PostMapping("/team") public ResponseEntity<?> createMember(@RequestBody Map<String, Object> input) {
     return ResponseEntity.status(201).body(workspace.createMember(input));

@@ -101,7 +101,7 @@ class LeaveRequestTest {
    String id=UUID.randomUUID().toString();
    mvc.perform(body(post("/api/self/leave-requests"),user,leave(id,"ANNUAL","2026-10-08"))).andExpect(status().isOk());decide(id,"APPROVED",200);
    db.update("UPDATE sprint SET status='completed' WHERE id<>'collab-sprint' AND status='active'");
-   ObjectNode exported=mapper.valueToTree(backups.exportData());assertEquals(41,exported.path("schemaVersion").asInt());
+   ObjectNode exported=mapper.valueToTree(backups.exportData());assertEquals(42,exported.path("schemaVersion").asInt());
    var preview=backups.preview(exported);var restore=new HashMap<String,Object>(preview);restore.put("backup",exported);restore.put("confirmation","GERİ YÜKLE");
    backups.restore(mapper.valueToTree(restore));
    assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM leave_request WHERE status='APPROVED' AND entry_id IS NOT NULL",Integer.class));

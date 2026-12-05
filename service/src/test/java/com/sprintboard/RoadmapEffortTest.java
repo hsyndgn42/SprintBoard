@@ -60,7 +60,7 @@ class RoadmapEffortTest {
     w.linkBacklog(b,Map.of("roadmapId",""));assertEquals(0,row(id).get("taskCount"));
   }
   @Test void backupRoundTripAndV23UpgradePreserveUnknownIdentity(){
-    String id=target("PROJECT","TC-42");ObjectNode current=mapper.valueToTree(backups.exportData());assertEquals(41, current.path("schemaVersion").asInt());
+    String id=target("PROJECT","TC-42");ObjectNode current=mapper.valueToTree(backups.exportData());assertEquals(42, current.path("schemaVersion").asInt());
     assertNotNull(backups.preview(current));ObjectNode old=current.deepCopy();old.path("tables").path("leave_record").forEach(r->{((ObjectNode)r).remove("overtime_hours");((ObjectNode)r).remove("overtime_accounting");});((ObjectNode)old.path("tables")).remove("member_photo");old.put("schemaVersion",23);BackupFixtureV41.removeMatching(old);((ObjectNode)old.path("tables")).remove(java.util.List.of("task_activity","overtime_request","leave_request","defect_reserve_link"));((ObjectNode)old.path("tables")).remove("member_participation");((ObjectNode)old.path("tables")).remove("sprint_member_presence");((ObjectNode)old.path("tables")).remove("member_capacity_policy");((ObjectNode)old.path("tables")).remove("sprint_member_policy");
     old.path("tables").path("roadmap_item").forEach(r->{((ObjectNode)r).remove("item_kind");((ObjectNode)r).remove("reference_id");((ObjectNode)r).remove("priority");});
     restore(old);assertEquals("UNSPECIFIED",row(id).get("kind"));assertNull(row(id).get("referenceId"));

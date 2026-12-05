@@ -366,6 +366,15 @@ Her kartın altında o metriğin formülü, birimi ve kapsamı yazar.
 - Slack’e gönderilen Review HTML’i aynı sprint için ayrıca kişi mesai ve izin özetlerini içerir.
 - Fotoğraflar çıktıya gömülür; eski HTML dosyası kendiliğinden güncellenmez. Son durumu göstermek için yeniden üretin.
 
+### Retro
+
+Retro sprint içinde bir sekme değil, sol menüde ayrı bir sayfadır (**Ürün → Retro**). Notlar ve aksiyonlar sprintten bağımsız, tek yerde tutulur; sprint kapansa da takip sürer.
+
+- **Retro notları:** İyi gidenler, iyileştirilecekler ve serbest notlar ortak alanlardır. Admin düzenler ve **Retro notlarını kaydet** seçer; diğer kullanıcılar okur. Eski sürümde sprint bazında girilmiş notlar, ilk kayda kadar en yeni sprint üstte olacak şekilde birleştirilmiş gösterilir; kaydedince ortak not olur.
+- **Aksiyonlar:** Admin **+ Retro aksiyonu** ile başlık, açıklama, sorumlu, hedef tarih ve durum girer. Açık, devam eden, tamamlanan, geciken ve sorumlusu olmayan aksiyon sayıları üstte görünür; arama, durum, sorumlu ve “yalnız gecikenler” filtreleri vardır.
+- **Backlog bağlantısı:** Aksiyon mevcut bir backlog işine bağlanabilir veya **Backlog işi oluştur** ile havuza yeni iş açılabilir. İş sprinte veya kişiye otomatik atanmaz; aksiyon durumu ile işin durumu ayrıdır.
+- Eski sürümde bir sprint altında açılmış aksiyonlarda **Kaynak sprint** bilgisi görünür. Eski `/sprints/…/retro` bağlantıları Retro sayfasına yönlenir.
+
 ### Rapor sekmeleri
 
 1. **Raporlar** ekranını açın.

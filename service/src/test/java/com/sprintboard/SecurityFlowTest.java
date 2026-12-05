@@ -62,10 +62,10 @@ class SecurityFlowTest {
     mvc.perform(post("/api/tasks/missing/remove").with(user("viewer").roles("USER")).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isForbidden());
     mvc.perform(post("/api/tasks/missing/remove").with(user("admin").roles("ADMIN")).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isForbidden());
     mvc.perform(put("/api/backlog/any/defect").with(user("viewer").roles("USER")).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{}")) .andExpect(status().isForbidden());
-    mvc.perform(get("/api/sprints/legacy-sprint-14/retro/actions").with(user("viewer").roles("USER"))).andExpect(status().isOk());
-    mvc.perform(post("/api/sprints/legacy-sprint-14/retro/actions").with(user("viewer").roles("USER")).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isForbidden());
-    mvc.perform(put("/api/sprints/legacy-sprint-14/retro/actions/missing").with(user("viewer").roles("USER")).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isForbidden());
-    mvc.perform(post("/api/sprints/legacy-sprint-14/retro/actions/missing/backlog").with(user("viewer").roles("USER")).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isForbidden());
+    mvc.perform(get("/api/retro/actions").with(user("viewer").roles("USER"))).andExpect(status().isOk());
+    mvc.perform(post("/api/retro/actions").with(user("viewer").roles("USER")).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isForbidden());
+    mvc.perform(put("/api/retro/actions/missing").with(user("viewer").roles("USER")).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isForbidden());
+    mvc.perform(post("/api/retro/actions/missing/backlog").with(user("viewer").roles("USER")).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isForbidden());
     mvc.perform(get("/api/task-subtypes").with(user("viewer").roles("USER"))).andExpect(status().isOk());
     mvc.perform(post("/api/task-subtypes").with(user("viewer").roles("USER")).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isForbidden());
     mvc.perform(put("/api/task-subtypes/GENERAL_TEST").with(user("viewer").roles("USER")).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{\"active\":false}")).andExpect(status().isForbidden());

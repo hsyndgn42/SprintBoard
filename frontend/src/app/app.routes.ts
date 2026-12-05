@@ -10,7 +10,10 @@ export const routes: Routes = [
   { path: 'roadmap/:id', loadComponent: () => import('./pages/roadmap.component').then(m => m.RoadmapComponent) },
   { path: 'backlog', loadComponent: () => import('./pages/backlog.component').then(m => m.BacklogComponent) },
   { path: 'sprints', loadComponent: () => import('./pages/sprints.component').then(m => m.SprintsComponent) },
+  // Retro moved out of the sprint into its own page; old sprint links still land there.
+  { path: 'sprints/:id/retro', redirectTo: 'retro' },
   { path: 'sprints/:id/:tab', loadComponent: () => import('./pages/sprints.component').then(m => m.SprintDetailComponent) },
+  { path: 'retro', loadComponent: () => import('./pages/retro.component').then(m => m.RetroComponent) },
   { path: 'team', loadComponent: () => import('./pages/operations.component').then(m => m.TeamComponent) },
   { path: 'leaves', loadComponent: () => import('./pages/operations.component').then(m => m.LeavesComponent) },
   { path: 'overtime', loadComponent: () => import('./pages/operations.component').then(m => m.OvertimeComponent) },

@@ -85,6 +85,7 @@ export class AppComponent implements OnInit, OnDestroy {
     { title: 'ÜRÜN', items: [
       { path: '/overview', label: 'Genel bakış', icon: '⌂' }, { path: '/roadmap', label: 'Roadmap', icon: '◇' },
       { path: '/backlog', label: 'Backlog', icon: '≡' }, { path: '/sprints', label: 'Sprintler', icon: '▣' },
+      { path: '/retro', label: 'Retro', icon: '↺' },
     ] },
     { title: 'EKİP OPERASYONU', items: [
       { path: '/team', label: 'Takım', icon: '●' }, { path: '/leaves', label: 'İzinler', icon: '◷' },

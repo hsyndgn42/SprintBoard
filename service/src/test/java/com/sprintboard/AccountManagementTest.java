@@ -226,7 +226,7 @@ class AccountManagementTest {
 
   @Test void auditRecordsActorWithoutSecretsAndProductDataIsUnchanged() throws Exception {
     mvc.perform(get("/api/health")).andExpect(status().isOk())
-        .andExpect(jsonPath("$.schemaVersion").value(47)).andExpect(jsonPath("$.backupSchemaVersion").value(41));
+        .andExpect(jsonPath("$.schemaVersion").value(47)).andExpect(jsonPath("$.backupSchemaVersion").value(42));
     String before = mapper.readTree(mvc.perform(get("/api/export").session(admin)).andReturn().getResponse().getContentAsString()).path("tables").toString();
     active(false); active(false); reset(NEW_PASSWORD); active(true);
     String history = mvc.perform(get("/api/admin/account-events").session(admin)).andExpect(status().isOk())
@@ -240,7 +240,7 @@ class AccountManagementTest {
       assertFalse(output.contains(PASSWORD)); assertFalse(output.contains(NEW_PASSWORD)); assertFalse(output.contains("$2a$"));
     }
     var exported = mapper.readTree(mvc.perform(get("/api/export").session(admin)).andReturn().getResponse().getContentAsString());
-    assertEquals(41, exported.path("schemaVersion").asInt());
+    assertEquals(42, exported.path("schemaVersion").asInt());
     assertEquals(before, exported.path("tables").toString());
     assertFalse(exported.path("tables").has("app_user"));
     assertFalse(exported.path("tables").has("audit_event"));
