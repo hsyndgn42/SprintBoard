@@ -289,10 +289,10 @@ public class WorklogService {
       String message = Objects.toString(failure.getMessage(), "Bilinmeyen hata");
       // A rejected token fails every other row of that person too, instead of one request per row.
       if (message.contains("tokenı geçersiz")) failUser(user, "Kişisel Jira tokenınız geçersiz veya süresi dolmuş. Worklog ekranından yenileyip tekrar deneyin.");
-      // Jira refuses worklogs per issue (closed status or no "Work On Issues" permission), so the remaining days of the same issue would fail too.
-      else if (message.toLowerCase(Locale.ROOT).contains("permission to associate a worklog"))
+      // Permission refusals hold for the whole issue, so the remaining days of it would fail the same way.
+      else if (message.contains("yetki vermedi") || message.toLowerCase(Locale.ROOT).contains("permission"))
         db.update("UPDATE worklog_entry SET status='FAILED',last_error=? WHERE username=? AND issue_key=? AND status IN ('PENDING','SENDING')",
-            row.get("ISSUE_KEY") + " için Jira worklog izni vermiyor (iş kapalı statüde olabilir ya da projede log yetkiniz yok). İşi Jira'da açıp tekrar deneyin veya iptal edin.", user, row.get("ISSUE_KEY"));
+            cut(message, 900), user, row.get("ISSUE_KEY"));
       else db.update("UPDATE worklog_entry SET status='FAILED',last_error=? WHERE id=?", cut(message, 900), id);
     }
     return true;

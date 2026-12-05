@@ -136,7 +136,12 @@ public class JiraTransport {
   try{json=data.length==0?mapper.createObjectNode():mapper.readTree(data);}
   catch(Exception notJson){json=mapper.createObjectNode();}
   if(status>=200&&status<300)return json;
-  if(status==401||status==403)throw new Rejected("Jira tokenı geçersiz veya yetkisiz. Ayarlardan yeni bir token girin.");
+  if(status==401)throw new Rejected("Jira tokenı geçersiz veya yetkisiz. Ayarlardan yeni bir token girin.");
+  // A 403 with a valid token means a missing permission (or a Tempo rule); calling it an expired token sends people the wrong way.
+  if(status==403){
+   String why=detail(json);
+   throw new Rejected(why.contains("—")?why.replace("Jira isteği reddetti","Jira bu işleme yetki vermedi"):"Jira bu işleme yetki vermedi (403). Token geçerli olabilir; proje veya Tempo izni eksik olabilir.");
+  }
   if(status==404)throw new Rejected("Jira kaydı bulunamadı ya da görme yetkiniz yok.");
   if(status>=500)throw new IllegalStateException("Jira sunucusu yanıt veremedi; daha sonra tekrar denenecek.");
   throw new Rejected(detail(json));
@@ -147,7 +152,10 @@ public class JiraTransport {
   var parts=new ArrayList<String>();
   json.path("errorMessages").forEach(node->parts.add(node.asText()));
   var errors=json.path("errors");
-  errors.fieldNames().forEachRemaining(field->parts.add(field+": "+errors.path(field).asText()));
+  if(errors.isArray())errors.forEach(node->parts.add(node.path("message").asText(node.asText())));
+  else errors.fieldNames().forEachRemaining(field->parts.add(field+": "+errors.path(field).asText()));
+  // Tempo puts its reason in a top-level message instead of Jira's error lists.
+  if(parts.isEmpty()&&json.hasNonNull("message"))parts.add(json.path("message").asText());
   return parts.isEmpty()?"Jira isteği reddetti.":"Jira isteği reddetti — "+String.join(" | ",parts);
  }
 }
