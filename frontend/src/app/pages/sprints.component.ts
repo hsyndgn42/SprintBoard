@@ -134,7 +134,7 @@ export class SprintsComponent implements OnInit, OnDestroy {
           @if (wikiUrl) { <a class="btn subtle" [href]="wikiUrl" target="_blank" rel="noopener noreferrer">Wiki sayfası</a> }
           @if (auth.isAdmin() && jira && !jira.jiraSprintId && current.status !== 'completed') { <button class="btn" [disabled]="jiraBusy" (click)="openJiraSprint()">{{ jiraBusy ? 'Jira sprinti açılıyor…' : (jira.state ? 'Jira sprintini tekrar dene' : 'Jira sprintini aç') }}</button>
             <button class="btn subtle" (click)="toggleJiraLink()">Jira'da açık sprinti bağla</button> }
-          @else if (auth.isAdmin() && jira?.pending && current.status !== 'completed') { <button class="btn subtle" [disabled]="jiraBusy" (click)="openJiraSprint()">Jira sprintine aktar</button> }
+          @else if (auth.isAdmin() && (jira?.pending || jira?.state==='FAILED' || jira?.state==='BLOCKED') && current.status !== 'completed') { <button class="btn subtle" [disabled]="jiraBusy" (click)="openJiraSprint()">{{ jira?.pending ? 'Jira sprintine aktar' : 'Jira sprintini tekrar dene' }}</button> }
         </div></div>
       @if (jiraLinkOpen && auth.isAdmin() && jira && !jira.jiraSprintId) {
         <form class="jira-link" (ngSubmit)="linkJiraSprint()">
