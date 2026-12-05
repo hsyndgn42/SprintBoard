@@ -3,9 +3,10 @@ import {FormsModule} from '@angular/forms';
 import {RouterLink} from '@angular/router';
 import {ApiService,Retro,RetroAction,TeamMember,BacklogItem,ProductSettings,TaskCategory,TaskSubtype,formatDate,statusText} from '../api.service';
 import {AuthService} from '../auth.service';
+import {ListPagerComponent} from '../list-pager.component';
 import {TASK_CATEGORIES,availableSubtypes,defaultTaskSubtype} from '../task-taxonomy';
 
-@Component({selector:'app-retro',standalone:true,imports:[FormsModule,RouterLink],templateUrl:'./retro.component.html',styleUrl:'./retro.component.css'})
+@Component({selector:'app-retro',standalone:true,imports:[FormsModule,RouterLink,ListPagerComponent],templateUrl:'./retro.component.html',styleUrl:'./retro.component.css'})
 export class RetroComponent implements OnInit,OnDestroy {
  auth=inject(AuthService);private api=inject(ApiService);private cdr=inject(ChangeDetectorRef);
  private epoch=0;private alive=true;loading=true;saving=false;error='';message='';
