@@ -187,8 +187,9 @@ public class JiraSprintService {
       AND NOT EXISTS (SELECT 1 FROM jira_sprint_issue p WHERE p.sprint_id=t.sprint_id AND p.backlog_id=t.backlog_id)
     ORDER BY t.id FETCH FIRST """+" "+BATCH+" ROWS ONLY",sprintId);
   if(keys.isEmpty()){
-   // Nothing is waiting right now, so stop polling this sprint until a PBI shows up.
-   db.update("UPDATE sprint SET jira_sprint_retry_at=? WHERE id=?",clock.instant().plusSeconds(60).toString(),sprintId);
+   // Nothing is waiting right now, so stop polling this sprint until a PBI shows up. A connection error
+   // left by an earlier retry (attempts>0) is no longer true; an activation note (attempts=0) stays.
+   db.update("UPDATE sprint SET jira_sprint_retry_at=?,jira_sprint_error=CASE WHEN jira_sprint_attempts>0 THEN '' ELSE jira_sprint_error END,jira_sprint_attempts=0 WHERE id=?",clock.instant().plusSeconds(60).toString(),sprintId);
    return false;
   }
   var body=mapper.createObjectNode();var array=body.putArray("issues");
