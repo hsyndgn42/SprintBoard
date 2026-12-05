@@ -54,7 +54,16 @@ class WorklogTest {
     var me = mapper.createObjectNode().put("name","ali.j").put("key","JIRAUSER7").put("displayName","Ali");
     when(transport.get(eq(BASE), eq("tok-ali"), eq("/rest/api/2/myself"), any())).thenReturn(me);
     when(transport.get(eq(BASE), eq("tok-x"), eq("/rest/api/2/myself"), any())).thenReturn(mapper.createObjectNode().put("name","veli.j"));
-    when(transport.get(eq(BASE), any(), startsWith("/rest/api/2/issue/"), any())).thenAnswer(call -> mapper.createObjectNode().put("id", "5" + call.getArgument(2, String.class).replaceAll(".*-", "")));
+    // VB-12 plays a PBI: the sender has to find the person's subtask under it.
+    when(transport.get(eq(BASE), any(), startsWith("/rest/api/2/issue/"), any())).thenAnswer(call -> {
+      String key = call.getArgument(2, String.class).replaceAll(".*/", "");
+      var issue = mapper.createObjectNode().put("id", "5" + key.replaceAll(".*-", ""));
+      issue.putObject("fields").putObject("issuetype").put("subtask", !"VB-12".equals(key));
+      return issue;
+    });
+    var search = mapper.createObjectNode();
+    search.putArray("issues").addObject().put("id", "5120").put("key", "VB-120");
+    when(transport.get(eq(BASE), any(), eq("/rest/api/2/search"), argThat(q -> q != null && "parent = VB-12 AND assignee = currentUser() ORDER BY created ASC".equals(q.get("jql"))))).thenReturn(search);
   }
 
   void task(String id, String title, String category, String subtype, String status, double hours, String key) {
@@ -113,6 +122,9 @@ class WorklogTest {
     assertTrue(path.getAllValues().stream().allMatch(WorklogService.TEMPO::equals));
     assertTrue(sent.getAllValues().stream().allMatch(b -> b.path("worker").asText().equals("JIRAUSER7")));
     assertTrue(sent.getAllValues().stream().anyMatch(b -> b.path("originTaskId").asLong() == 511 && b.path("started").asText().equals("2026-11-02")));
+    assertTrue(sent.getAllValues().stream().anyMatch(b -> b.path("originTaskId").asLong() == 5120));
+    assertFalse(sent.getAllValues().stream().anyMatch(b -> b.path("originTaskId").asLong() == 512), "a PBI never receives the time");
+    assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM worklog_entry WHERE issue_key='VB-12'", Integer.class));
     assertEquals(queued, db.queryForObject("SELECT COUNT(*) FROM worklog_entry WHERE status='SENT' AND jira_worklog_id='901'", Integer.class));
   }
 

@@ -34,7 +34,7 @@ public class WorklogService {
   static final String TEMPO = "/rest/tempo-timesheets/4/worklogs", TEMPO_V3 = "/rest/tempo-timesheets/3/worklogs";
   // Both lookups are stable, so caching them halves the requests spent per worklog.
   private final Map<String, String> workerKeys = new java.util.concurrent.ConcurrentHashMap<>();
-  private final Map<String, Long> issueIds = new java.util.concurrent.ConcurrentHashMap<>();
+  private final Map<String, Target> targets = new java.util.concurrent.ConcurrentHashMap<>();
 
   private final JdbcTemplate db; private final ObjectMapper mapper; private final JiraConfigStore configs;
   private final JiraSecretVault vault; private final JiraTransport transport; private final CollaborationService people;
@@ -152,7 +152,7 @@ public class WorklogService {
         ORDER BY CASE WHEN t.task_category='BAU' THEN 0 ELSE 1 END,
                  CASE t.status WHEN 'done' THEN 0 WHEN 'undone' THEN 1 WHEN 'doing' THEN 2 ELSE 3 END,t.title,t.id""", sprintId, memberId)) {
       String id = row.get("ID").toString(), title = Objects.toString(row.get("TITLE"), "");
-      // The person's own subtask carries their time; the PBI is the fallback when no subtask exists.
+      // The person's own subtask carries their time; without a known one the PBI stands in and the sender swaps it for the person's subtask under it.
       String key = Objects.toString(row.get("SUBTASK_KEY"), "").strip();
       if (key.isEmpty()) key = Objects.toString(row.get("PBI_KEY"), "").strip();
       int remaining = quarters(((Number) row.get("ESTIMATED_HOURS")).doubleValue()) - logged.getOrDefault(id, 0);
@@ -263,12 +263,19 @@ public class WorklogService {
     if (db.update("UPDATE worklog_entry SET status='SENDING',attempted_at=? WHERE id=? AND status='PENDING'", clock.instant().toString(), id) == 0) return true;
     var tokens = db.queryForList("SELECT token_secret FROM user_jira_token WHERE username=?", String.class, user);
     if (tokens.isEmpty()) { failUser(user, "Kişisel Jira tokenı yok; Worklog ekranından kaydedip tekrar deneyin."); return true; }
+    String issueKey = row.get("ISSUE_KEY").toString();
     try {
       String base = baseUrl(), token = vault.decrypt(tokens.getFirst()), day = date(row.get("WORK_DAY")).toString();
+      var target = target(base, token, user, issueKey);
+      if (!target.key().equals(issueKey)) {
+        // Show the subtask that really carries the time, for this row and the rest of the same task.
+        db.update("UPDATE worklog_entry SET issue_key=? WHERE username=? AND issue_key=? AND status IN ('PENDING','SENDING','FAILED')", target.key(), user, issueKey);
+        issueKey = target.key();
+      }
       var body = mapper.createObjectNode();
       body.put("worker", workerKey(base, token, user));
       // Tempo wants the numeric issue id; the key makes its server answer 500.
-      body.put("originTaskId", issueId(base, token, row.get("ISSUE_KEY").toString()));
+      body.put("originTaskId", target.id());
       body.put("started", day);
       body.put("endDate", day);
       body.put("timeSpentSeconds", Math.round(((Number) row.get("HOURS")).doubleValue() * 3600));
@@ -290,9 +297,9 @@ public class WorklogService {
       // A rejected token fails every other row of that person too, instead of one request per row.
       if (message.contains("tokenı geçersiz")) failUser(user, "Kişisel Jira tokenınız geçersiz veya süresi dolmuş. Worklog ekranından yenileyip tekrar deneyin.");
       // Permission refusals hold for the whole issue, so the remaining days of it would fail the same way.
-      else if (message.contains("yetki vermedi") || message.toLowerCase(Locale.ROOT).contains("permission"))
+      else if (message.contains("yetki vermedi") || message.contains("alt görev yok") || message.toLowerCase(Locale.ROOT).contains("permission"))
         db.update("UPDATE worklog_entry SET status='FAILED',last_error=? WHERE username=? AND issue_key=? AND status IN ('PENDING','SENDING')",
-            cut(message, 900), user, row.get("ISSUE_KEY"));
+            cut(message, 900), user, issueKey);
       else db.update("UPDATE worklog_entry SET status='FAILED',last_error=? WHERE id=?", cut(message, 900), id);
     }
     return true;
@@ -307,13 +314,27 @@ public class WorklogService {
     workerKeys.put(user, key);
     return key;
   }
-  private long issueId(String base, String token, String issueKey) {
-    var cached = issueIds.get(issueKey);
+  record Target(String key, long id) {}
+  /**
+   * Picks the issue that accepts the time. Jira refuses worklogs on a PBI and only takes them on the
+   * person's subtask, so a PBI is swapped for the subtask under it that is assigned to the token owner.
+   */
+  private Target target(String base, String token, String user, String issueKey) {
+    var cached = targets.get(user + "|" + issueKey);
     if (cached != null) return cached;
-    long id = transport.get(base, token, "/rest/api/2/issue/" + issueKey, Map.of("fields", "summary")).path("id").asLong(0);
+    var issue = transport.get(base, token, "/rest/api/2/issue/" + issueKey, Map.of("fields", "issuetype"));
+    long id = issue.path("id").asLong(0);
     if (id <= 0) throw new IllegalStateException(issueKey + " için Jira iş numarası okunamadı.");
-    issueIds.put(issueKey, id);
-    return id;
+    Target found = new Target(issueKey, id);
+    if (!issue.path("fields").path("issuetype").path("subtask").asBoolean(false)) {
+      var hits = transport.get(base, token, "/rest/api/2/search", Map.of(
+          "jql", "parent = " + issueKey + " AND assignee = currentUser() ORDER BY created ASC", "fields", "summary", "maxResults", "1")).path("issues");
+      if (hits.isEmpty() || hits.get(0).path("id").asLong(0) <= 0)
+        throw new IllegalStateException(issueKey + " altında size atanmış alt görev yok; Jira PBI'a worklog kabul etmiyor. Jira'da kendinize alt görev açıp tekrar deneyin.");
+      found = new Target(hits.get(0).path("key").asText(), hits.get(0).path("id").asLong());
+    }
+    targets.put(user + "|" + issueKey, found);
+    return found;
   }
   private void failUser(String user, String message) {
     db.update("UPDATE worklog_entry SET status='FAILED',last_error=? WHERE username=? AND status IN ('PENDING','SENDING')", message, user);
