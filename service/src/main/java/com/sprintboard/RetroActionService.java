@@ -27,7 +27,7 @@ public class RetroActionService {
    });
    if(!saved.isEmpty())return saved.getFirst();
    var parts=new LinkedHashMap<String,StringBuilder>();for(String field:List.of("workedWell","improve","actions"))parts.put(field,new StringBuilder());
-   jdbc.query("SELECT s.name,r.worked_well,r.improve,r.actions FROM sprint_retro r JOIN sprint s ON s.id=r.sprint_id ORDER BY s.number DESC,s.id",rs->{
+   jdbc.query("SELECT s.name,r.worked_well,r.improve,r.actions FROM sprint_retro r JOIN sprint s ON s.id=r.sprint_id ORDER BY s.\"NUMBER\" DESC,s.id",rs->{
      String name=rs.getString("name");
      append(parts.get("workedWell"),name,rs.getString("worked_well"));append(parts.get("improve"),name,rs.getString("improve"));append(parts.get("actions"),name,rs.getString("actions"));
    });
