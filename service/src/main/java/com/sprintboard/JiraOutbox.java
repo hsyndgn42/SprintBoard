@@ -106,6 +106,7 @@ public class JiraOutbox {
   * on it. The link row goes so nothing dangles, and the audit trail keeps the key visible.
   */
  public void forgetBacklog(String backlogId){
+  db.update("DELETE FROM jira_sprint_issue WHERE backlog_id=?",backlogId);
   db.update("DELETE FROM jira_issue_link WHERE local_kind='backlog' AND local_id=?",backlogId);
  }
 }

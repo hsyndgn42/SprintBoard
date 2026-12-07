@@ -82,6 +82,15 @@ public class JiraSprintService {
   return status(sprintId);
  }
 
+ /**
+  * Marks a PBI as taken out of the sprint. The move back to the Jira backlog is queued rather than
+  * made here, so the removal itself never waits on, or fails because of, Jira.
+  */
+ public void removed(String sprintId,String backlogId){
+  if(!configs.load().enabled())return;
+  if(db.update("UPDATE jira_sprint_issue SET removed_at=? WHERE sprint_id=? AND backlog_id=?",now(),sprintId,backlogId)>0)request(sprintId);
+ }
+
  public Map<String,Object> status(String sprintId){
   var rows=db.queryForList("SELECT jira_sprint_id,jira_sprint_name,jira_sprint_state,jira_sprint_error FROM sprint WHERE id=?",sprintId);
   if(rows.isEmpty())return null;
@@ -93,7 +102,7 @@ public class JiraSprintService {
   out.put("name",Objects.toString(row.get("JIRA_SPRINT_NAME"),""));
   out.put("state",Objects.toString(row.get("JIRA_SPRINT_STATE"),""));
   out.put("error",Objects.toString(row.get("JIRA_SPRINT_ERROR"),""));
-  out.put("placed",db.queryForObject("SELECT COUNT(*) FROM jira_sprint_issue WHERE sprint_id=?",Integer.class,sprintId));
+  out.put("placed",db.queryForObject("SELECT COUNT(*) FROM jira_sprint_issue WHERE sprint_id=? AND removed_at IS NULL",Integer.class,sprintId));
   out.put("pending",db.queryForObject(waitingSql()+" AND t.sprint_id=?",Integer.class,sprintId));
   out.put("boardUrl",boardUrl(String.valueOf(out.get("jiraSprintId"))));
   return out;
@@ -178,8 +187,9 @@ public class JiraSprintService {
   return true;
  }
 
- /** Moves the PBIs that belong to this sprint but are not in it yet. */
+ /** Moves the PBIs that belong to this sprint but are not in it yet, after sending back those that left it. */
  private boolean place(JiraConfigStore.Config config,String sprintId,long jiraSprintId){
+  if(release(config,sprintId))return true;
   var keys=db.queryForList("""
     SELECT t.backlog_id,l.jira_issue_key FROM sprint_task t
     JOIN jira_issue_link l ON l.local_kind='backlog' AND l.local_id=t.backlog_id AND l.state='SENT'
@@ -200,6 +210,35 @@ public class JiraSprintService {
      sprintId,row.get("BACKLOG_ID"),row.get("JIRA_ISSUE_KEY"),now());
   db.update("UPDATE sprint SET jira_sprint_error='',jira_sprint_attempts=0,jira_sprint_retry_at=NULL WHERE id=?",sprintId);
   audit(sprintId,"jira-sprint-issues-placed",Map.of("jiraSprintId",jiraSprintId,"count",keys.size()));
+  return true;
+ }
+
+ /**
+  * Sends PBIs taken out of the sprint back to the Jira backlog; their subtasks travel with them and
+  * stay open, ready to be adopted if the work is planned again. A PBI that came back into this sprint
+  * before the move ran simply stays, and one already placed in another sprint is not pulled out of it.
+  */
+ private boolean release(JiraConfigStore.Config config,String sprintId){
+  db.update("""
+    UPDATE jira_sprint_issue SET removed_at=NULL WHERE sprint_id=? AND removed_at IS NOT NULL
+      AND EXISTS (SELECT 1 FROM sprint_task t WHERE t.sprint_id=jira_sprint_issue.sprint_id AND t.backlog_id=jira_sprint_issue.backlog_id)""",sprintId);
+  var gone=db.queryForList("SELECT backlog_id,jira_issue_key FROM jira_sprint_issue WHERE sprint_id=? AND removed_at IS NOT NULL ORDER BY backlog_id FETCH FIRST "+BATCH+" ROWS ONLY",sprintId);
+  if(gone.isEmpty())return false;
+  var keys=new ArrayList<String>();
+  for(var row:gone){
+   String backlogId=Objects.toString(row.get("BACKLOG_ID"),"");
+   boolean elsewhere=db.queryForObject("""
+     SELECT COUNT(*) FROM jira_sprint_issue p JOIN sprint s ON s.id=p.sprint_id
+     WHERE p.backlog_id=? AND p.sprint_id<>? AND p.removed_at IS NULL AND s.status IN ('active','planned')""",Integer.class,backlogId,sprintId)>0;
+   if(!elsewhere)keys.add(Objects.toString(row.get("JIRA_ISSUE_KEY"),""));
+  }
+  if(!keys.isEmpty()){
+   var body=mapper.createObjectNode();var array=body.putArray("issues");
+   keys.forEach(array::add);
+   transport.post(config.baseUrl(),configs.token(),"/rest/agile/1.0/backlog/issue",body);
+  }
+  for(var row:gone)db.update("DELETE FROM jira_sprint_issue WHERE sprint_id=? AND backlog_id=?",sprintId,row.get("BACKLOG_ID"));
+  audit(sprintId,"jira-sprint-issues-released",Map.of("count",keys.size(),"keys",String.join(",",keys)));
   return true;
  }
 

@@ -1447,6 +1447,8 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
     jdbc.update("DELETE FROM jira_task_sync WHERE task_id=?",id);
     jdbc.update("DELETE FROM sprint_task WHERE id=?",id);
     jdbc.update("UPDATE backlog_item SET state='Ready' WHERE id=?",task.get("backlogId"));
+    // The PBI leaves the Jira sprint for the backlog too; its subtasks go with it and stay open.
+    jiraSprints.removed(sprintId,String.valueOf(task.get("backlogId")));
     audit("task",id,"removed-from-sprint",map("sprintId",sprintId,"reason",reason,"task",task));
     return map("id",id,"backlogId",task.get("backlogId"));
   }
