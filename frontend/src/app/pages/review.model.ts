@@ -43,8 +43,8 @@ export function buildReview(sprint: Sprint, settings: ProductSettings) {
       reviewGroup('UNSPECIFIED', 'Belirtilmemiş', '#64748b', items.filter(task => task.taskCategory === category && !TASK_SUBTYPES[category]?.some(subtype => subtype.value === task.taskSubtype)))],
   }));
   const sizeKeys = ['X-SMALL', 'SMALL', 'MEDIUM', 'LARGE', 'X-LARGE'];
-  const sizeLabels = ['S', 'M', 'L', 'XL'];
-  const sizeColors = ['#0d9488', '#2563eb', '#c47718', '#7c3aed'];
+  const sizeLabels = ['XS', 'S', 'M', 'L', 'XL'];
+  const sizeColors = ['#64748b', '#0d9488', '#2563eb', '#c47718', '#7c3aed'];
   const sizes = sizeKeys.map((key, index) => reviewGroup(key, sizeLabels[index], sizeColors[index], delivery.filter(task => task.size === key)));
   const pointed = delivery.filter(task => task.storyPoints != null);
   const typeDistribution = categories.flatMap(g=>g.key!=='DEFECT'?[g]:[...['TEST_DEFECT','PROD_DEFECT'].map(key=>reviewGroup(key,taskSubtypeLabel(key),key==='PROD_DEFECT'?'#d34b45':'#2563eb',items.filter(t=>t.taskCategory==='DEFECT'&&t.taskSubtype===key))),reviewGroup('OTHER_DEFECT','Diğer / belirtilmemiş defect','#64748b',items.filter(t=>t.taskCategory==='DEFECT'&&!['TEST_DEFECT','PROD_DEFECT'].includes(t.taskSubtype||'')))].filter(r=>r.count));
