@@ -62,7 +62,10 @@ class RetroBoardTest {
   @Test void everyoneReadsButOnlyAdminsWrite() throws Exception {
     mvc.perform(get("/api/retro").with(user("t").roles("TEST"))).andExpect(status().isOk());
     mvc.perform(get("/api/retro/actions").with(user("u").roles("USER"))).andExpect(status().isOk());
-    mvc.perform(put("/api/retro").with(user("u").roles("USER")).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isForbidden());
+    mvc.perform(put("/api/retro").with(user("u").roles("USER")).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.error").value("Bu işlem için yönetici yetkisi gerekli."));
+    mvc.perform(put("/api/retro").with(user("a").roles("ADMIN")).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.startsWith("Oturumun güvenlik anahtarı geçersiz")));
     mvc.perform(post("/api/retro/actions").with(user("u").roles("USER")).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isForbidden());
     mvc.perform(delete("/api/retro/actions/x").with(user("u").roles("USER")).with(csrf())).andExpect(status().isForbidden());
     mvc.perform(delete("/api/retro/actions/missing").with(user("a").roles("ADMIN")).with(csrf())).andExpect(status().isNotFound());

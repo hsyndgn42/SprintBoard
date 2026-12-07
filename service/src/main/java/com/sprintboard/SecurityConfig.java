@@ -39,7 +39,16 @@ public class SecurityConfig {
             .requestMatchers(HttpMethod.GET, "/api/**").authenticated()
             .requestMatchers("/api/**").hasRole("ADMIN")
             .anyRequest().permitAll())
-        .exceptionHandling(errors -> errors.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
+        .exceptionHandling(errors -> errors.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED))
+            // A bare "Forbidden" hid whether the role or a stale security token was the problem.
+            .accessDeniedHandler((request,response,denied)-> {
+              response.setStatus(HttpStatus.FORBIDDEN.value());
+              response.setContentType("application/json;charset=UTF-8");
+              String message=denied instanceof org.springframework.security.web.csrf.CsrfException
+                  ?"Oturumun güvenlik anahtarı geçersiz (uygulama yeniden başlatılmış olabilir). Sayfayı yenileyip tekrar deneyin."
+                  :"Bu işlem için yönetici yetkisi gerekli.";
+              response.getWriter().write("{\"error\":\""+message+"\"}");
+            }))
         .formLogin(form -> form.loginPage("/").loginProcessingUrl("/login")
             .successHandler((request,response,authentication)-> {
               loginSecurity.success((LoginSecurityService.Permit)request.getAttribute(LoginAttemptFilter.PERMIT_ATTRIBUTE),authentication.getName(),request.getRemoteAddr());
