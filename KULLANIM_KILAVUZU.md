@@ -52,6 +52,8 @@ Henüz hesap açılmamışsa **Yönetici hesabını oluştur** ekranı gelir. Ku
 
 Üst sağdaki baş harflerinizden kendi parolanızı değiştirebilirsiniz. Admin parolası unutulduysa [yerel hesap kurtarma bölümünü](#sifre-degistirme-ve-admin-kurtarma) kullanın; canlı DB’yi sıfırlamayın.
 
+**Koyu tema:** Üst sağdaki ay/güneş düğmesi açık ve koyu tema arasında geçiş yapar. Seçim yapılana kadar uygulama işletim sisteminin tema tercihini izler; seçiminiz bu tarayıcıda hatırlanır. Yazdırma, PDF ve indirilen HTML raporlar her zaman açık temada kalır.
+
 <a id="ilk-ayarlar"></a>
 ## İlk ayarlar
 

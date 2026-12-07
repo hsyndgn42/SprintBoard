@@ -7,6 +7,7 @@ import { PasswordChangeComponent } from './password-change.component';
 import { SbToastHostComponent } from './shared/sb-toast';
 import { SbBreadcrumbComponent } from './shared/sb-breadcrumb.component';
 import { SbApprovalBellComponent } from './shared/sb-approval-bell.component';
+import { ThemeService } from './theme.service';
 
 @Component({
   selector: 'app-root',
@@ -44,7 +45,7 @@ import { SbApprovalBellComponent } from './shared/sb-approval-bell.component';
         <header class="topbar">
           <button type="button" class="mobile-menu icon-button" aria-label="Menüyü aç" aria-controls="primary-navigation" [attr.aria-expanded]="menuOpen" (click)="openMenu()">☰</button>
           <div class="topbar-title"><sb-breadcrumb></sb-breadcrumb><strong>{{ currentTitle }}</strong></div>
-          <span class="topbar-spacer"></span>@if (auth.isAdmin()) { <sb-approval-bell></sb-approval-bell> }<div class="session-identity"><strong>{{ auth.state()?.username }}</strong><small>{{ auth.isAdmin() ? 'Yönetici' : auth.isTest() ? 'Test · salt okunur' : auth.state()?.memberId ? 'Takım üyesi' : 'Salt okunur kullanıcı' }}</small></div><app-password-change></app-password-change>
+          <span class="topbar-spacer"></span><button type="button" class="btn small theme-toggle" (click)="theme.toggle()" [attr.aria-label]="theme.theme()==='dark' ? 'Açık temaya geç' : 'Koyu temaya geç'" [title]="theme.theme()==='dark' ? 'Açık tema' : 'Koyu tema'">@if (theme.theme()==='dark') {<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>} @else {<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>}</button>@if (auth.isAdmin()) { <sb-approval-bell></sb-approval-bell> }<div class="session-identity"><strong>{{ auth.state()?.username }}</strong><small>{{ auth.isAdmin() ? 'Yönetici' : auth.isTest() ? 'Test · salt okunur' : auth.state()?.memberId ? 'Takım üyesi' : 'Salt okunur kullanıcı' }}</small></div><app-password-change></app-password-change>
           <form action="/logout" method="post"><input type="hidden" name="_csrf" [value]="auth.csrfToken()"><button class="btn small" type="submit">Çıkış</button></form>
         </header>
         <main id="main-content" class="main-content" tabindex="-1"><router-outlet></router-outlet></main>
@@ -59,6 +60,7 @@ export class AppComponent implements OnInit, OnDestroy {
   constructor(){effect(()=>{if(this.auth.state()?.authenticated)void this.api.get('/settings').catch(()=>{});else this.api.teamName.set('SprintBoard');});}
   private router = inject(Router);
   auth = inject(AuthService);
+  theme = inject(ThemeService);
   private cdr=inject(ChangeDetectorRef);
   private breakpoint=window.matchMedia('(max-width:800px)');
   narrow=this.breakpoint.matches;

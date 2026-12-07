@@ -4,7 +4,9 @@
   "private": true,
   "scripts": {
     "start": "ng serve --proxy-config proxy.conf.json --port 4182",
-    "build": "ng build --configuration production"
+    "prebuild": "node tools/dark-theme.mjs",
+    "build": "ng build --configuration production",
+    "theme:dark": "node tools/dark-theme.mjs"
   },
   "dependencies": {
     "@angular/common": "20.3.35",

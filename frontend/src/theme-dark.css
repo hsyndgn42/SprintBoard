@@ -1,0 +1,113 @@
+/*
+ * Dark theme tokens. Hand-tuned; everything else is derived from the light CSS into
+ * theme-dark.generated.css. The palette is a dusk slate rather than black: the page sits
+ * lowest, cards one step lighter, raised controls lighter again, so depth still reads
+ * the way paper layers do in the light theme. Text is a soft white to avoid glare.
+ */
+@media screen {
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+
+    --oc-bg: #161e29;
+    --oc-surface: #1e2836;
+    --oc-border: #2e3b4d;
+    --oc-text: #e3e9f1;
+    --oc-muted: #98a5b6;
+    --oc-primary: #6aa7f2;
+    --navy: #e3e9f1;
+    --green: #4fc797;
+    --amber: #e9a94b;
+    --red: #ef8579;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .25), 0 12px 30px rgba(0, 0, 0, .18);
+
+    --sb-primary: #3b7fd6;
+    --sb-primary-hover: #4b8ce0;
+    --sb-primary-active: #2f6fc2;
+    --sb-primary-soft: #1d3150;
+    --sb-primary-border: #2f507c;
+    --sb-primary-ink: #9cc5fb;
+    --sb-on-primary: #fff;
+
+    --sb-neutral-50: #222d3c;
+    --sb-neutral-100: #161e29;
+    --sb-neutral-200: #263244;
+    --sb-neutral-300: #2e3b4d;
+    --sb-neutral-400: #3d4b60;
+    --sb-neutral-500: #6b7a8f;
+    --sb-neutral-600: #98a5b6;
+    --sb-neutral-700: #b9c4d2;
+    --sb-neutral-800: #d3dbe6;
+    --sb-neutral-900: #e8edf4;
+
+    --sb-bg: #161e29;
+    --sb-surface: #1e2836;
+    --sb-surface-muted: #222d3c;
+    --sb-surface-sunken: #19212d;
+    --sb-border: #2e3b4d;
+    --sb-border-strong: #3d4b60;
+
+    --sb-text: #e3e9f1;
+    --sb-text-secondary: #b9c4d2;
+    --sb-text-muted: #98a5b6;
+    --sb-text-inverse: #161e29;
+
+    --sb-success: #4fc797;
+    --sb-success-fg: #6fd6ac;
+    --sb-success-bg: #163328;
+    --sb-success-border: #245a43;
+    --sb-warning: #e9a94b;
+    --sb-warning-fg: #f0bb6c;
+    --sb-warning-bg: #372a15;
+    --sb-warning-border: #5f4620;
+    --sb-danger: #ef8579;
+    --sb-danger-fg: #f39b90;
+    --sb-danger-bg: #3a1f1f;
+    --sb-danger-border: #6a302c;
+    --sb-info: #6aa7f2;
+    --sb-info-fg: #8dbaf5;
+    --sb-info-bg: #1d3150;
+    --sb-info-border: #2f507c;
+    --sb-neutral-fg: #b2bfce;
+    --sb-neutral-bg: #253142;
+    --sb-neutral-border: #2e3b4d;
+
+    --sb-shadow-xs: 0 1px 2px rgba(0, 0, 0, .3);
+    --sb-shadow-sm: 0 1px 2px rgba(0, 0, 0, .25), 0 2px 6px rgba(0, 0, 0, .18);
+    --sb-shadow-md: 0 1px 2px rgba(0, 0, 0, .25), 0 12px 30px rgba(0, 0, 0, .18);
+    --sb-shadow-lg: 0 18px 48px rgba(0, 0, 0, .45);
+    --sb-focus-ring-color: #6aa7f2;
+    --sb-focus-ring: 0 0 0 2px #161e29, 0 0 0 4px #6aa7f2;
+    --sb-focus-ring-tight: 0 0 0 3px rgba(106, 167, 242, .5);
+
+    --ui-soft: #222d3c;
+    --ui-ink: #dce4ee;
+    --ui-label: #a9b6c6;
+    --ui-line: #2e3b4d;
+  }
+
+  /* Native form controls follow the scheme; keep their fill on the card tone, not black. */
+  :root[data-theme="dark"] :is(input, select, textarea):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]) {
+    background-color: #19212d;
+    color: var(--sb-text);
+    border-color: #3a475b;
+  }
+  :root[data-theme="dark"] :is(input, textarea)::placeholder { color: #7d8a9c; }
+  :root[data-theme="dark"] :is(input, select, textarea):disabled { background-color: #1b2330; color: #7d8a9c; }
+  :root[data-theme="dark"] img:not([src^="data:image/svg"]) { filter: brightness(.92); }
+  :root[data-theme="dark"] ::selection { background: #2f507c; color: #fff; }
+
+  /* Chart colours written as SVG attributes or inline styles never reach the generator; retint the light/ink ones here. */
+  :root[data-theme="dark"] svg [fill="#f1f4f6" i] { fill: #2a3646; }
+  :root[data-theme="dark"] svg :is([stroke="#eef2f4" i], [stroke="#dce5ef" i]) { stroke: #2e3b4d; }
+  :root[data-theme="dark"] svg [stroke="#fff" i] { stroke: var(--sb-surface); }
+  :root[data-theme="dark"] svg [fill="#15202b" i] { fill: #c9d4e0; }
+  :root[data-theme="dark"] svg [fill="#64748b" i] { fill: #98a5b6; }
+  :root[data-theme="dark"] [style*="#15202b" i] { background: #c9d4e0 !important; }
+  :root[data-theme="dark"] :is([style*="#edf1f7" i], [style*="#e9eef4" i]) { background: #2a3646 !important; }
+  :root[data-theme="dark"] [style*="#64748b" i] { color: #98a5b6 !important; }
+  :root[data-theme="dark"] [style*="#17324f" i] { background: var(--sb-surface) !important; color: var(--sb-text) !important; }
+  :root[data-theme="dark"] [style*="#dce5f0" i] { border-color: var(--sb-border) !important; }
+
+  /* The theme toggle in the top bar. */
+  .theme-toggle { min-width: 36px; padding-inline: 9px; line-height: 0; }
+}
