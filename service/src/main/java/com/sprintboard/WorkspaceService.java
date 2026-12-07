@@ -1229,6 +1229,8 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
     jdbc.update("UPDATE sprint SET status='active' WHERE id=?", id);
     jiraOutbox.enqueueSprint(id);
     jiraSprints.request(id);
+    // Routine work starts with the sprint, so its Jira records move to In Progress now.
+    for(String taskId:jdbc.queryForList("SELECT id FROM sprint_task WHERE sprint_id=? AND task_category='BAU'",String.class,id))jiraTasks.request(taskId);
     flow.begin(id,(List<Map<String,Object>>)row.get("items"),true);
     audit("sprint", id, "started", map());
     return map("id", id, "status", "active");
@@ -1475,6 +1477,9 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
       TaskActivity.record(jdbc,mapper,taskId,"sprint-closed",map("from",task.get("STATUS"),"to",done?"done":"undone","automaticBau",bau));
       jdbc.update("UPDATE backlog_item SET state=? WHERE id=?",done?"Done":"Undone",backlogId);
       if(carry.contains(taskId))carried.add(map("taskId",taskId,"backlogId",repeatBacklog(backlogId).get("id"),"reason",done?"repeat":"carryover"));
+      // Closing the sprint closes its Done work in Jira too (BAU above all, which never had a Done
+      // click); Undone work stays open there because it carries on.
+      if(done)jiraTasks.request(taskId);
     }
     jdbc.update("UPDATE sprint SET status='completed' WHERE id=?",id);
     var authentication=org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();

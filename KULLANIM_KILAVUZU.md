@@ -550,6 +550,7 @@ Etkinleştirildikten sonra:
 
 - Backlog işleri için Jira PBI kaydı açılır; işin Jira anahtarı Backlog listesinde görünür. Açılamayan kayıtlar için satırdaki yeniden deneme düğmesini kullanın.
 - Sprint sayfasında **Jira’da açık sprinti bağla** ile sprint Jira sprintine bağlanır; sprint görevleri Jira’da alt görev olarak açılır ve durumlar eşitlenir.
+- BAU işlerinin PBI ve alt görevleri sprint başlatılınca Jira’da In Progress’e çekilir. Sprint kapatılınca Done biten bütün işlerin (BAU dahil) önce alt görevleri, sonra PBI’ı Jira’da Done’a ilerletilir; Undone işler Jira’da açık kalır. İş akışı izin vermezse not düşülür, o kaydı Jira’dan elle kapatın.
 - Jira saniyede tek istek kabul ettiği için gönderimler sıraya alınır; sonuç birkaç saniye sonra görünür.
 
 ### Jira defect kuyruğu

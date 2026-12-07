@@ -93,10 +93,14 @@ public class JiraAssignmentService {
   // Support-scoped defects and anything else that never reaches Jira have nothing to own.
   if(linkState.isBlank()){db.update("DELETE FROM jira_task_sync WHERE task_id=?",taskId);return false;}
   if(!"SENT".equals(linkState)||pbiKey.isBlank()){defer(taskId,60,"PBI henüz açılmadı; açılınca atamalar Jira'ya yazılacak.");return false;}
-  // A finished sprint is a record, not a plan; its owners are whatever Jira ended up with.
-  if(!List.of("active","planned").contains(Objects.toString(task.get("SPRINT_STATUS"),""))){done(taskId,"");return false;}
-  // Work finished on the board is finished in Jira too, so nothing is planned for it any more.
+  // A finished sprint is a record, not a plan; its owners are whatever Jira ended up with. Only the
+  // close itself is carried over: work that ended Done is walked to Done in Jira, the rest stays open.
   boolean finished="done".equals(Objects.toString(task.get("STATUS"),""));
+  String sprintStatus=Objects.toString(task.get("SPRINT_STATUS"),"");
+  if(!List.of("active","planned").contains(sprintStatus)){
+   if(!finished){done(taskId,"");return false;}
+   return track(config,taskId,pbiKey,DONE,"",attempts);
+  }
 
   var assigned=db.queryForList("""
     SELECT a.member_id,a.estimated_hours,m.name,m.jira_username FROM assignment a JOIN member m ON m.id=a.member_id
@@ -181,9 +185,11 @@ public class JiraAssignmentService {
   }
   }
 
-  // The board decides how far the work has got; Jira is walked to the same place.
+  // The board decides how far the work has got; Jira is walked to the same place. Routine work
+  // has no Doing card on the board, but it runs for the whole of an active sprint.
   String status=Objects.toString(task.get("STATUS"),"");
-  String target=finished?DONE:("doing".equals(status)?IN_PROGRESS:"");
+  boolean runningBau="BAU".equals(category)&&"active".equals(sprintStatus);
+  String target=finished?DONE:("doing".equals(status)||runningBau?IN_PROGRESS:"");
   if(target.isBlank()){done(taskId,note);return false;}
   return track(config,taskId,pbiKey,target,note,attempts);
  }

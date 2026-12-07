@@ -448,6 +448,58 @@ class JiraAssignmentTest {
   assertEquals("DONE",db.queryForObject("SELECT state FROM jira_task_sync WHERE task_id='task-1'",String.class));
  }
 
+ /** Closing the sprint finishes its Done work in Jira, children first, without touching owners. */
+ @Test void closingTheSprintWalksDoneWorkToDoneInJira()throws Exception{
+  when(transport.get(anyString(),anyString(),eq("/rest/api/2/issue/VBCRF-1001"),any()))
+    .thenReturn(mapper.readTree("{\"fields\":{\"status\":{\"statusCategory\":{\"key\":\"indeterminate\"}},"
+      +"\"subtasks\":[{\"key\":\"VBCRF-2001\",\"fields\":{\"status\":{\"statusCategory\":{\"key\":\"indeterminate\"}}}}]}}"))
+    .thenReturn(mapper.readTree("{\"fields\":{\"status\":{\"statusCategory\":{\"key\":\"indeterminate\"}},"
+      +"\"subtasks\":[{\"key\":\"VBCRF-2001\",\"fields\":{\"status\":{\"statusCategory\":{\"key\":\"done\"}}}}]}}"))
+    .thenReturn(mapper.readTree("{\"fields\":{\"status\":{\"statusCategory\":{\"key\":\"done\"}},"
+      +"\"subtasks\":[{\"key\":\"VBCRF-2001\",\"fields\":{\"status\":{\"statusCategory\":{\"key\":\"done\"}}}}]}}"));
+  when(transport.get(anyString(),anyString(),contains("/transitions"),any()))
+    .thenReturn(mapper.readTree("{\"transitions\":[{\"id\":\"31\",\"name\":\"Done\",\"to\":{\"statusCategory\":{\"key\":\"done\"}}}]}"));
+  enableIntegration("5","ali.yilmaz");
+  taskWithPbi("completed");
+  db.update("UPDATE sprint_task SET task_category='BAU',task_subtype='MEETING',status='done' WHERE id='task-1'");
+  member("m-ali","Ali","ali.yilmaz");
+  assign("m-ali",8);
+
+  service.request("task-1");
+  drain();
+
+  var paths=ArgumentCaptor.forClass(String.class);
+  verify(transport,times(2)).post(anyString(),anyString(),paths.capture(),any());
+  assertEquals(List.of("/rest/api/2/issue/VBCRF-2001/transitions","/rest/api/2/issue/VBCRF-1001/transitions"),paths.getAllValues());
+  verify(transport,never()).put(anyString(),anyString(),anyString(),any());
+  assertEquals("DONE",db.queryForObject("SELECT state FROM jira_task_sync WHERE task_id='task-1'",String.class));
+ }
+
+ /** Routine work has no Doing card, yet it runs for the whole active sprint, so Jira shows it started. */
+ @Test void routineWorkInAnActiveSprintMovesToInProgress()throws Exception{
+  enableIntegration("5","ali.yilmaz");
+  taskWithPbi("active");
+  db.update("UPDATE sprint_task SET task_category='BAU',task_subtype='MEETING' WHERE id='task-1'");
+  member("m-ali","Ali","ali.yilmaz");
+  assign("m-ali",8);
+  service.request("task-1");
+  drain();
+  clearInvocations(transport);
+  when(transport.get(anyString(),anyString(),eq("/rest/api/2/issue/VBCRF-1001"),any()))
+    .thenReturn(mapper.readTree("{\"fields\":{\"status\":{\"statusCategory\":{\"key\":\"new\"}},"
+      +"\"subtasks\":[{\"key\":\"VBCRF-2001\",\"fields\":{\"status\":{\"statusCategory\":{\"key\":\"new\"}}}}]}}"));
+  when(transport.get(anyString(),anyString(),contains("/transitions"),any()))
+    .thenReturn(mapper.readTree("{\"transitions\":[{\"id\":\"11\",\"name\":\"In Progress\",\"to\":{\"statusCategory\":{\"key\":\"indeterminate\"}}},"
+      +"{\"id\":\"31\",\"name\":\"Done\",\"to\":{\"statusCategory\":{\"key\":\"done\"}}}]}"));
+
+  service.request("task-1");
+  service.syncNext();
+
+  var body=ArgumentCaptor.forClass(JsonNode.class);
+  verify(transport).post(anyString(),anyString(),eq("/rest/api/2/issue/VBCRF-2001/transitions"),body.capture());
+  assertEquals("11",body.getValue().path("transition").path("id").asText(),"routine work starts, it does not finish");
+ }
+
  /** Without a type for this category a wrong guess would litter Jira, so only the owner is written. */
  @Test void anUnmappedCategoryOnlySetsTheOwnerAndSaysWhy(){
   enableIntegration("");
