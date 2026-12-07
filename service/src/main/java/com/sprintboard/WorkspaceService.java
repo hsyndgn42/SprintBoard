@@ -1469,8 +1469,9 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
       String taskId=task.get("ID").toString(),backlogId=task.get("BACKLOG_ID").toString();
       boolean bau=BauPolicy.isBau(task),done=bau||"done".equals(task.get("STATUS"));
       if(bau)flow.resolveAutomaticBau(taskId);
-      jdbc.update("UPDATE sprint_task SET status=?,remaining_hours=0,status_note=CASE WHEN COALESCE(LENGTH(status_note),0)=0 AND ?='undone' THEN 'Sprint kapanışında tamamlanmadı.' ELSE status_note END WHERE id=?",
-          done?"done":"undone",done?"done":"undone",taskId);
+      jdbc.update("UPDATE sprint_task SET status=?,remaining_hours=0 WHERE id=?",done?"done":"undone",taskId);
+      // status_note is a CLOB on Oracle, which cannot share a CASE with a text literal.
+      if(!done)jdbc.update("UPDATE sprint_task SET status_note=? WHERE id=? AND (status_note IS NULL OR LENGTH(status_note)=0)","Sprint kapanışında tamamlanmadı.",taskId);
       TaskActivity.record(jdbc,mapper,taskId,"sprint-closed",map("from",task.get("STATUS"),"to",done?"done":"undone","automaticBau",bau));
       jdbc.update("UPDATE backlog_item SET state=? WHERE id=?",done?"Done":"Undone",backlogId);
       if(carry.contains(taskId))carried.add(map("taskId",taskId,"backlogId",repeatBacklog(backlogId).get("id"),"reason",done?"repeat":"carryover"));
