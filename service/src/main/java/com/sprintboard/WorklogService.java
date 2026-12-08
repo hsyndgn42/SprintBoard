@@ -256,7 +256,7 @@ public class WorklogService {
     // A crash between claiming and recording leaves the outcome unknown; the person checks Jira and retries.
     db.update("UPDATE worklog_entry SET status='FAILED',last_error=? WHERE status='SENDING' AND attempted_at<?",
         "Gönderim yarıda kaldı; Jira'da kaydın oluşup oluşmadığını kontrol edip gerekirse tekrar deneyin.", clock.instant().minus(STUCK).toString());
-    var due = db.queryForList("SELECT id,username,issue_key,work_day,hours,task_title FROM worklog_entry WHERE status='PENDING' ORDER BY created_at,work_day,id FETCH FIRST 1 ROWS ONLY");
+    var due = db.queryForList("SELECT id,username,issue_key,work_day,hours,task_title,task_id FROM worklog_entry WHERE status='PENDING' ORDER BY created_at,work_day,id FETCH FIRST 1 ROWS ONLY");
     if (due.isEmpty()) return false;
     var row = due.getFirst(); String id = row.get("ID").toString(), user = row.get("USERNAME").toString();
     // Claiming first means a second application instance never sends the same row.
@@ -266,7 +266,7 @@ public class WorklogService {
     String issueKey = row.get("ISSUE_KEY").toString();
     try {
       String base = baseUrl(), token = vault.decrypt(tokens.getFirst()), day = date(row.get("WORK_DAY")).toString();
-      var target = target(base, token, user, issueKey);
+      var target = target(base, token, user, issueKey, Objects.toString(row.get("TASK_ID"), ""));
       if (!target.key().equals(issueKey)) {
         // Show the subtask that really carries the time, for this row and the rest of the same task.
         db.update("UPDATE worklog_entry SET issue_key=? WHERE username=? AND issue_key=? AND status IN ('PENDING','SENDING','FAILED')", target.key(), user, issueKey);
@@ -318,8 +318,10 @@ public class WorklogService {
   /**
    * Picks the issue that accepts the time. Jira refuses worklogs on a PBI and only takes them on the
    * person's subtask, so a PBI is swapped for the subtask under it that is assigned to the token owner.
+   * Routine BAU work has a single subtask kept by one nominated person, so everybody else's hours go
+   * onto that one; Tempo still records them under the person who worked them.
    */
-  private Target target(String base, String token, String user, String issueKey) {
+  private Target target(String base, String token, String user, String issueKey, String taskId) {
     var cached = targets.get(user + "|" + issueKey);
     if (cached != null) return cached;
     var issue = transport.get(base, token, "/rest/api/2/issue/" + issueKey, Map.of("fields", "issuetype"));
@@ -329,12 +331,32 @@ public class WorklogService {
     if (!issue.path("fields").path("issuetype").path("subtask").asBoolean(false)) {
       var hits = transport.get(base, token, "/rest/api/2/search", Map.of(
           "jql", "parent = " + issueKey + " AND assignee = currentUser() ORDER BY created ASC", "fields", "summary", "maxResults", "1")).path("issues");
-      if (hits.isEmpty() || hits.get(0).path("id").asLong(0) <= 0)
-        throw new IllegalStateException(issueKey + " altında size atanmış alt görev yok; Jira PBI'a worklog kabul etmiyor. Jira'da kendinize alt görev açıp tekrar deneyin.");
-      found = new Target(hits.get(0).path("key").asText(), hits.get(0).path("id").asLong());
+      if (!hits.isEmpty() && hits.get(0).path("id").asLong(0) > 0) found = new Target(hits.get(0).path("key").asText(), hits.get(0).path("id").asLong());
+      else {
+        var shared = routineSubtask(base, token, issueKey, taskId);
+        if (shared == null)
+          throw new IllegalStateException(issueKey + " altında size atanmış alt görev yok; Jira PBI'a worklog kabul etmiyor. Jira'da kendinize alt görev açıp tekrar deneyin.");
+        found = shared;
+      }
     }
     targets.put(user + "|" + issueKey, found);
     return found;
+  }
+  /**
+   * The BAU keeper's subtask of a routine task, or null when the task is not BAU or nothing hangs
+   * under it. A subtask opened by hand (older sprints) is found in Jira when SprintBoard has none recorded.
+   */
+  private Target routineSubtask(String base, String token, String issueKey, String taskId) {
+    if (db.queryForObject("SELECT COUNT(*) FROM sprint_task WHERE id=? AND task_category='BAU'", Integer.class, taskId) == 0) return null;
+    var rows = db.queryForList("SELECT jira_issue_key,jira_issue_id FROM jira_subtask_link WHERE task_id=? AND jira_issue_id IS NOT NULL ORDER BY created_at", taskId);
+    if (!rows.isEmpty()) {
+      long subtaskId = rows.getFirst().get("JIRA_ISSUE_ID") instanceof Number n ? n.longValue() : 0;
+      String key = Objects.toString(rows.getFirst().get("JIRA_ISSUE_KEY"), "");
+      if (subtaskId > 0 && !key.isBlank()) return new Target(key, subtaskId);
+    }
+    var hits = transport.get(base, token, "/rest/api/2/search", Map.of(
+        "jql", "parent = " + issueKey + " ORDER BY created ASC", "fields", "summary", "maxResults", "1")).path("issues");
+    return !hits.isEmpty() && hits.get(0).path("id").asLong(0) > 0 ? new Target(hits.get(0).path("key").asText(), hits.get(0).path("id").asLong()) : null;
   }
   private void failUser(String user, String message) {
     db.update("UPDATE worklog_entry SET status='FAILED',last_error=? WHERE username=? AND status IN ('PENDING','SENDING')", message, user);

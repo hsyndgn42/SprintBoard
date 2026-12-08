@@ -36,6 +36,7 @@ class WorklogTest {
     for (String table : List.of("worklog_entry","user_jira_token","jira_subtask_link","assignment","non_working_day","login_throttle","app_user")) db.update("DELETE FROM " + table);
     db.update("DELETE FROM leave_record WHERE member_id='wl-member'");
     db.update("DELETE FROM sprint_task WHERE sprint_id='wl-sprint'");
+    db.update("DELETE FROM jira_issue_link WHERE local_id LIKE 'wl-%'");
     db.update("DELETE FROM backlog_item WHERE id LIKE 'wl-%'");
     db.update("MERGE INTO jira_config(id,base_url,project_key,defect_jql,field_defaults) KEY(id) VALUES(1,?,'VB','','{}')", BASE);
     db.update("MERGE INTO member(id,name,title,role,team_role,engagement,active,jira_username) KEY(id) VALUES('wl-member','Ali Worklog','Developer','DEV','MEMBER','CORE',TRUE,'ali.j')");
@@ -58,7 +59,7 @@ class WorklogTest {
     when(transport.get(eq(BASE), any(), startsWith("/rest/api/2/issue/"), any())).thenAnswer(call -> {
       String key = call.getArgument(2, String.class).replaceAll(".*/", "");
       var issue = mapper.createObjectNode().put("id", "5" + key.replaceAll(".*-", ""));
-      issue.putObject("fields").putObject("issuetype").put("subtask", !"VB-12".equals(key));
+      issue.putObject("fields").putObject("issuetype").put("subtask", !List.of("VB-12","VB-13").contains(key));
       return issue;
     });
     var search = mapper.createObjectNode();
@@ -140,5 +141,26 @@ class WorklogTest {
     assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM worklog_entry WHERE status<>'PENDING'", Integer.class));
     mvc.perform(body(post("/api/self/worklog/cancel"), user, Map.of("sprintId","wl-sprint"))).andExpect(status().isOk());
     assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM worklog_entry", Integer.class));
+  }
+
+  /** BAU keeps one subtask for its nominated person; everybody else's hours go onto it rather than failing. */
+  @Test void routineHoursWithoutAnOwnSubtaskGoOntoTheBauKeepersSubtask() throws Exception {
+    db.update("MERGE INTO member(id,name,title,role,team_role,engagement,active,jira_username) KEY(id) VALUES('wl-keeper','Bau Sorumlusu','Developer','DEV','MEMBER','CORE',TRUE,'bau.j')");
+    db.update("DELETE FROM jira_subtask_link WHERE task_id='wl-bau'");
+    db.update("INSERT INTO jira_subtask_link(id,task_id,member_id,jira_issue_id,jira_issue_key,created_at) VALUES('wl-l-keeper','wl-bau','wl-keeper',777,'VB-99','now')");
+    db.update("INSERT INTO jira_issue_link(id,local_kind,local_id,jira_issue_id,jira_issue_key,state,created_at,updated_at) VALUES('wl-il-bau','backlog','wl-bau',513,'VB-13','SENT','t','t')");
+    when(transport.get(eq(BASE), any(), eq("/rest/api/2/search"), argThat(q -> q != null && String.valueOf(q.get("jql")).startsWith("parent = VB-13"))))
+        .thenReturn(mapper.createObjectNode().set("issues", mapper.createArrayNode()));
+    mvc.perform(body(put("/api/self/jira-token"), user, Map.of("token","tok-ali"))).andExpect(status().isOk());
+    mvc.perform(body(post("/api/self/worklog/submit"), user, Map.of("sprintId","wl-sprint"))).andExpect(status().isOk());
+    when(transport.post(eq(BASE), eq("tok-ali"), anyString(), any())).thenReturn(mapper.createArrayNode().add(mapper.createObjectNode().put("tempoWorklogId",902)));
+    while (worklog.sendNext()) { }
+
+    assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM worklog_entry WHERE status<>'SENT'", Integer.class));
+    assertTrue(db.queryForObject("SELECT COUNT(*) FROM worklog_entry WHERE task_id='wl-bau' AND issue_key='VB-99'", Integer.class) > 0);
+    var sent = ArgumentCaptor.forClass(JsonNode.class);
+    verify(transport, atLeastOnce()).post(eq(BASE), eq("tok-ali"), anyString(), sent.capture());
+    assertTrue(sent.getAllValues().stream().anyMatch(b -> b.path("originTaskId").asLong() == 777));
+    assertFalse(sent.getAllValues().stream().anyMatch(b -> b.path("originTaskId").asLong() == 513), "a PBI never receives the time");
   }
 }
