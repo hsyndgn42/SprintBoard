@@ -5,7 +5,7 @@ import {AuthService} from '../auth.service';
 interface TokenStatus {configured:boolean;jiraName?:string;displayName?:string;updatedAt?:string}
 interface PlanRow {taskId:string;title:string;issueKey:string;routine:boolean;cells:Record<string,number>;unplacedHours:number}
 interface Entry {id:string;taskId:string;title:string;issueKey:string;day:string;hours:number;status:string;error:string}
-interface Plan {sprintId:string;sprintName:string;hoursPerDay:number;days:string[];rows:PlanRow[];skipped:{taskId:string;title:string;reason:string}[];plannedHours:number;unplacedHours:number;entries:Entry[]}
+interface Plan {sprintId:string;sprintName:string;hoursPerDay:number;days:string[];rows:PlanRow[];skipped:{taskId:string;title:string;reason:string}[];plannedHours:number;unplacedHours:number;entries:Entry[];loggedElsewhere?:Record<string,number>;tempoWarning?:string}
 @Component({selector:'app-worklog',standalone:true,imports:[FormsModule],styles:[`
  .wl-table{overflow-x:auto} table{border-collapse:collapse;width:100%;font-size:13px} th,td{border-bottom:1px solid var(--line,#e5e9f0);padding:6px 8px;text-align:right;white-space:nowrap}
  th:first-child,td:first-child{text-align:left;white-space:normal;min-width:220px} tfoot td{font-weight:600} .muted-cell{color:#9aa5b4}
@@ -25,11 +25,13 @@ interface Plan {sprintId:string;sprintName:string;hoursPerDay:number;days:string
  <button class="btn small" [disabled]="busy||loading" (click)="loadPlan()">Yenile</button></div>
  @if(plan){
  <div class="wl-stats"><div><small>Gönderilecek</small><strong>{{plan.plannedHours}} sa</strong></div><div><small>Gönderildi</small><strong>{{count('SENT')}} kayıt</strong></div><div><small>Sırada</small><strong>{{count('PENDING')+count('SENDING')}} kayıt</strong></div><div><small>Hatalı</small><strong>{{count('FAILED')}} kayıt</strong></div></div>
- <p class="data-note">Çalışma günleri hafta sonu, resmi tatil ve izinleriniz düşülerek günde {{plan.hoursPerDay}} saate kadar doldurulur. BAU işleri (toplantı vb.) her güne eşit yayılır, diğer işler sırayla yerleşir. Daha önce gönderilen veya sıradaki saatler tekrar planlanmaz.</p>
+ <p class="data-note">Çalışma günleri hafta sonu, resmi tatil ve izinleriniz düşülerek günde {{plan.hoursPerDay}} saate kadar doldurulur. BAU işleri (toplantı vb.) her güne eşit yayılır, diğer işler sırayla yerleşir. Daha önce gönderilen veya sıradaki saatler tekrar planlanmaz; Tempo'ya başka yoldan girdiğiniz saatler de günden düşülür.</p>
+ @if(plan.tempoWarning){<p class="notice warn">{{plan.tempoWarning}}</p>}
  @if(plan.unplacedHours>0){<p class="notice warn">Atanan eforun {{plan.unplacedHours}} saati sprintin çalışma günlerine sığmadı ve gönderilmeyecek.</p>}
  @for(s of plan.skipped;track s.taskId){<p class="notice warn">{{s.title}}: {{s.reason}}; bu iş için worklog girilemez.</p>}
  @if(plan.rows.length&&plan.plannedHours>0){<div class="wl-table"><table><thead><tr><th>İş</th>@for(d of plan.days;track d){<th>{{dayLabel(d)}}</th>}<th>Toplam</th></tr></thead><tbody>
  @for(r of plan.rows;track r.taskId){<tr><td><strong>{{r.issueKey}}</strong> {{r.title}}</td>@for(d of plan.days;track d){<td [class.muted-cell]="!r.cells[d]">{{r.cells[d]||'–'}}</td>}<td>{{rowTotal(r)}}</td></tr>}
+ @if(elsewhereTotal()>0){<tr class="wl-elsewhere"><td>Tempo'da zaten girilmiş</td>@for(d of plan.days;track d){<td [class.muted-cell]="!plan.loggedElsewhere?.[d]">{{plan.loggedElsewhere?.[d]||'–'}}</td>}<td>{{elsewhereTotal()}}</td></tr>}
  </tbody><tfoot><tr><td>Gün toplamı</td>@for(d of plan.days;track d){<td>{{dayTotal(d)}}</td>}<td>{{plan.plannedHours}}</td></tr></tfoot></table></div>
  <div class="toolbar" style="margin-top:12px"><button class="btn primary" [disabled]="busy||!token?.configured" (click)="submit()">Worklog gir</button>@if(!token?.configured){<span class="data-note">Önce tokenınızı kaydedin.</span>}</div>}
  @else if(!plan.entries.length){<p class="muted">Bu sprintte size atanmış, Jira kaydı olan iş bulunamadı.</p>}
@@ -49,6 +51,7 @@ export class WorklogComponent implements OnInit,OnDestroy {
  count(status:string){return this.plan?.entries.filter(e=>e.status===status).length||0;}
  rowTotal(r:PlanRow){return Object.values(r.cells).reduce((a,b)=>a+b,0);}
  dayTotal(d:string){return this.plan?.rows.reduce((a,r)=>a+(r.cells[d]||0),0)||0;}
+ elsewhereTotal(){return Object.values(this.plan?.loggedElsewhere||{}).reduce((a,h)=>a+h,0);}
  dayLabel(d:string){return new Date(d+'T00:00:00').toLocaleDateString('tr-TR',{day:'2-digit',month:'2-digit',weekday:'short'});}
  time(s?:string){return s?new Date(s).toLocaleString('tr-TR'):'';}
  refresh(){if(!this.destroyed)this.cdr.detectChanges();}

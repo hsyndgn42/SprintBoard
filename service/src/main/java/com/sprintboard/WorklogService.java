@@ -121,10 +121,24 @@ public class WorklogService {
 
   public Map<String, Object> plan(String sprintId) {
     var me = me();
-    return plan(sprintId, me.get("memberId").toString());
+    String memberId = me.get("memberId").toString(), warning = "";
+    Map<LocalDate, Integer> elsewhere = Map.of();
+    // The screen still shows a plan when Tempo cannot be read; sending insists on it.
+    try {
+      var found = loggedElsewhere(TaskActivity.actor(), sprintId, memberId);
+      if (found == null) warning = "Tempo'ya daha önce girdiğiniz saatlerin hesaba katılması için kişisel Jira tokenınızı kaydedin.";
+      else elsewhere = found;
+    } catch (RuntimeException e) {
+      warning = "Tempo'daki mevcut saatleriniz okunamadı (" + Objects.toString(e.getMessage(), "bilinmeyen hata") + "); gönderim bu okuma başarılı olana kadar yapılmaz.";
+    }
+    var out = plan(sprintId, memberId, elsewhere);
+    out.put("tempoWarning", warning);
+    return out;
   }
 
-  Map<String, Object> plan(String sprintId, String memberId) {
+  Map<String, Object> plan(String sprintId, String memberId) { return plan(sprintId, memberId, Map.of()); }
+
+  Map<String, Object> plan(String sprintId, String memberId, Map<LocalDate, Integer> elsewhere) {
     var sprints = db.queryForList("SELECT name,start_date,end_date FROM sprint WHERE id=?", sprintId);
     if (sprints.isEmpty()) throw new IllegalArgumentException("Sprint bulunamadı.");
     var sprint = sprints.getFirst();
@@ -132,9 +146,10 @@ public class WorklogService {
     var days = days(sprintId, memberId, start, end);
     int perDay = quarters(new WorkScheduleService(db, mapper).forSprint(sprintId).hoursPerDay());
 
-    // Hours already queued or sent take their room on the day and count against the task.
+    // Hours already queued or sent take their room on the day and count against the task. Time that
+    // reached Tempo some other way (typed in by hand, or from another sprint) fills the day too.
     var free = new LinkedHashMap<LocalDate, Integer>();
-    for (var d : days) free.put(d, perDay);
+    for (var d : days) free.put(d, Math.max(0, perDay - elsewhere.getOrDefault(d, 0)));
     var logged = new HashMap<String, Integer>();
     for (var row : db.queryForList("SELECT task_id,work_day,hours FROM worklog_entry WHERE member_id=? AND sprint_id=?", memberId, sprintId)) {
       int q = quarters(((Number) row.get("HOURS")).doubleValue());
@@ -197,8 +212,49 @@ public class WorklogService {
     out.put("days", days.stream().map(LocalDate::toString).toList());
     out.put("rows", rows); out.put("skipped", skipped);
     out.put("plannedHours", hours(planned)); out.put("unplacedHours", hours(unplaced));
+    var other = new LinkedHashMap<String, Double>();
+    for (var d : days) if (elsewhere.getOrDefault(d, 0) > 0) other.put(d.toString(), hours(elsewhere.get(d)));
+    out.put("loggedElsewhere", other);
     out.put("entries", entries(sprintId, memberId));
     return out;
+  }
+
+  /**
+   * Hours per working day that Tempo already holds for the person and this sprint's own entries do
+   * not account for: time typed in by hand, logged from another sprint sharing a day, or anything
+   * else. Returns null when the person has no token yet.
+   */
+  Map<LocalDate, Integer> loggedElsewhere(String user, String sprintId, String memberId) {
+    var tokens = db.queryForList("SELECT token_secret,jira_name FROM user_jira_token WHERE username=?", user);
+    if (tokens.isEmpty()) return null;
+    var sprints = db.queryForList("SELECT start_date,end_date FROM sprint WHERE id=?", sprintId);
+    if (sprints.isEmpty()) return Map.of();
+    String from = date(sprints.getFirst().get("START_DATE")).toString(), to = date(sprints.getFirst().get("END_DATE")).toString();
+    String base = baseUrl(), token = vault.decrypt(tokens.getFirst().get("TOKEN_SECRET").toString());
+    var body = mapper.createObjectNode();
+    body.put("from", from); body.put("to", to); body.putArray("worker").add(workerKey(base, token, user));
+    com.fasterxml.jackson.databind.JsonNode found;
+    try { found = transport.post(base, token, TEMPO + "/search", body); }
+    catch (JiraTransport.Rejected notThere) {
+      // Older Tempo servers only expose v3, which lists by login name instead.
+      if (!Objects.toString(notThere.getMessage(), "").contains("bulunamadı")) throw notThere;
+      found = transport.get(base, token, TEMPO_V3, Map.of("dateFrom", from, "dateTo", to, "username", Objects.toString(tokens.getFirst().get("JIRA_NAME"), "")));
+    }
+    if (found == null || !found.isArray()) throw new IllegalStateException("Tempo worklog listesi okunamadı.");
+    // Our own sent rows of this sprint are already counted from the local table.
+    var own = new HashSet<String>(db.queryForList("SELECT jira_worklog_id FROM worklog_entry WHERE member_id=? AND sprint_id=? AND status='SENT' AND jira_worklog_id IS NOT NULL", String.class, memberId, sprintId));
+    var byDay = new HashMap<LocalDate, Integer>();
+    for (var w : found) {
+      String id = w.path("tempoWorklogId").asText(w.path("id").asText(""));
+      String started = w.path("started").asText(w.path("dateStarted").asText(""));
+      long seconds = w.path("timeSpentSeconds").asLong(0);
+      if (started.length() < 10 || seconds <= 0 || (!id.isBlank() && own.contains(id))) continue;
+      LocalDate day;
+      try { day = LocalDate.parse(started.substring(0, 10)); } catch (DateTimeException e) { continue; }
+      // Rounded up to the quarter hour, so a partly used quarter is never planned twice.
+      byDay.merge(day, (int) ((seconds + 899) / 900), Integer::sum);
+    }
+    return byDay;
   }
 
   private List<Map<String, Object>> entries(String sprintId, String memberId) {
@@ -216,9 +272,14 @@ public class WorklogService {
     var me = me(); String memberId = me.get("memberId").toString(), user = TaskActivity.actor();
     if (db.queryForObject("SELECT COUNT(*) FROM user_jira_token WHERE username=?", Integer.class, user) == 0)
       throw new IllegalArgumentException("Önce kişisel Jira tokenınızı kaydedin.");
+    Map<LocalDate, Integer> elsewhere;
+    try { elsewhere = loggedElsewhere(user, sprintId, memberId); }
+    catch (RuntimeException e) {
+      throw new IllegalArgumentException("Tempo'daki mevcut saatleriniz okunamadı (" + Objects.toString(e.getMessage(), "bilinmeyen hata") + "). Günü 8 saatin üstüne taşımamak için gönderim yapılmadı; biraz sonra tekrar deneyin.");
+    }
     // The member lock keeps two clicks from planning the same free hours twice.
     db.queryForList("SELECT id FROM member WHERE id=? FOR UPDATE", memberId);
-    var plan = plan(sprintId, memberId);
+    var plan = plan(sprintId, memberId, elsewhere == null ? Map.of() : elsewhere);
     int count = 0; String now = clock.instant().toString();
     for (var row : castRows(plan.get("rows"))) {
       @SuppressWarnings("unchecked") var byDay = (Map<String, Double>) row.get("cells");

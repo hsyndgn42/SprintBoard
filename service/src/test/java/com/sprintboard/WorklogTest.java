@@ -62,6 +62,7 @@ class WorklogTest {
       issue.putObject("fields").putObject("issuetype").put("subtask", !List.of("VB-12","VB-13").contains(key));
       return issue;
     });
+    when(transport.post(eq(BASE), any(), eq(WorklogService.TEMPO + "/search"), any())).thenReturn(mapper.createArrayNode());
     var search = mapper.createObjectNode();
     search.putArray("issues").addObject().put("id", "5120").put("key", "VB-120");
     when(transport.get(eq(BASE), any(), eq("/rest/api/2/search"), argThat(q -> q != null && "parent = VB-12 AND assignee = currentUser() ORDER BY created ASC".equals(q.get("jql"))))).thenReturn(search);
@@ -118,9 +119,8 @@ class WorklogTest {
 
     when(transport.post(eq(BASE), eq("tok-ali"), anyString(), any())).thenReturn(mapper.createArrayNode().add(mapper.createObjectNode().put("tempoWorklogId",901)));
     while (worklog.sendNext()) { }
-    var path = ArgumentCaptor.forClass(String.class); var sent = ArgumentCaptor.forClass(JsonNode.class);
-    verify(transport, times(queued)).post(eq(BASE), eq("tok-ali"), path.capture(), sent.capture());
-    assertTrue(path.getAllValues().stream().allMatch(WorklogService.TEMPO::equals));
+    var sent = ArgumentCaptor.forClass(JsonNode.class);
+    verify(transport, times(queued)).post(eq(BASE), eq("tok-ali"), eq(WorklogService.TEMPO), sent.capture());
     assertTrue(sent.getAllValues().stream().allMatch(b -> b.path("worker").asText().equals("JIRAUSER7")));
     assertTrue(sent.getAllValues().stream().anyMatch(b -> b.path("originTaskId").asLong() == 511 && b.path("started").asText().equals("2026-11-02")));
     assertTrue(sent.getAllValues().stream().anyMatch(b -> b.path("originTaskId").asLong() == 5120));
@@ -135,7 +135,7 @@ class WorklogTest {
     when(transport.post(any(), any(), anyString(), any())).thenThrow(new JiraTransport.Rejected("Jira tokenı geçersiz veya yetkisiz. Ayarlardan yeni bir token girin."));
     assertTrue(worklog.sendNext());
     assertFalse(worklog.sendNext());
-    verify(transport, times(1)).post(any(), any(), anyString(), any());
+    verify(transport, times(1)).post(any(), any(), eq(WorklogService.TEMPO), any());
     assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM worklog_entry WHERE status<>'FAILED'", Integer.class));
     mvc.perform(body(post("/api/self/worklog/retry"), user, Map.of("sprintId","wl-sprint"))).andExpect(status().isOk());
     assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM worklog_entry WHERE status<>'PENDING'", Integer.class));
@@ -162,5 +162,29 @@ class WorklogTest {
     verify(transport, atLeastOnce()).post(eq(BASE), eq("tok-ali"), anyString(), sent.capture());
     assertTrue(sent.getAllValues().stream().anyMatch(b -> b.path("originTaskId").asLong() == 777));
     assertFalse(sent.getAllValues().stream().anyMatch(b -> b.path("originTaskId").asLong() == 513), "a PBI never receives the time");
+  }
+
+  /** Time typed into Tempo by hand fills the day, so the plan never pushes a day past its length. */
+  @Test void hoursAlreadyInTempoFillTheDayButOurOwnSentRowsAreNotCountedTwice() throws Exception {
+    mvc.perform(body(put("/api/self/jira-token"), user, Map.of("token","tok-ali"))).andExpect(status().isOk());
+    db.update("INSERT INTO worklog_entry(id,sprint_id,task_id,member_id,username,task_title,issue_key,work_day,hours,status,created_at,jira_worklog_id) VALUES('wl-own','wl-sprint','wl-b','wl-member','ali','B işi','VB-120',DATE '2026-11-03',4,'SENT','t','901')");
+    var tempo = mapper.createArrayNode();
+    tempo.addObject().put("tempoWorklogId", 5000).put("started", "2026-11-02 00:00:00.000").put("timeSpentSeconds", 6 * 3600);
+    tempo.addObject().put("tempoWorklogId", 901).put("started", "2026-11-03 00:00:00.000").put("timeSpentSeconds", 4 * 3600);
+    when(transport.post(eq(BASE), eq("tok-ali"), eq(WorklogService.TEMPO + "/search"), any())).thenReturn(tempo);
+
+    var plan = plan();
+    assertEquals("", plan.path("tempoWarning").asText());
+    assertEquals(6.0, plan.path("loggedElsewhere").path("2026-11-02").asDouble());
+    assertTrue(plan.path("loggedElsewhere").path("2026-11-03").isMissingNode());
+    double nov2 = 0, nov3 = 0;
+    for (var row : plan.path("rows")) { nov2 += row.path("cells").path("2026-11-02").asDouble(); nov3 += row.path("cells").path("2026-11-03").asDouble(); }
+    assertEquals(2.0, nov2);
+    assertEquals(4.0, nov3);
+
+    when(transport.post(eq(BASE), eq("tok-ali"), eq(WorklogService.TEMPO + "/search"), any())).thenThrow(new JiraTransport.Rejected("Jira bu işleme yetki vermedi (403)."));
+    assertFalse(plan().path("tempoWarning").asText().isBlank());
+    mvc.perform(body(post("/api/self/worklog/submit"), user, Map.of("sprintId","wl-sprint"))).andExpect(status().isBadRequest());
+    assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM worklog_entry", Integer.class));
   }
 }
