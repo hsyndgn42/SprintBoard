@@ -1,4 +1,4 @@
-import {ChangeDetectorRef, Component, Input, OnDestroy, inject} from '@angular/core';
+import {ChangeDetectorRef, Component, Input, OnDestroy, OnInit, inject} from '@angular/core';
 import {DatePipe, DecimalPipe} from '@angular/common';
 import {RouterLink} from '@angular/router';
 import {ApiService, BacklogItem} from '../api.service';
@@ -25,6 +25,7 @@ interface WikiPreview {
   imports:[DatePipe,DecimalPipe,RouterLink,ListPagerComponent,ModalAccessibilityDirective],
   template:`
     <button type="button" class="btn" [disabled]="disabled || busy" (click)="open()">Wikiye gönder</button>
+    @if(stamp?.enabled && stamp?.configured){<span class="wiki-stamp">{{stamp?.lastPublish ? 'Son gönderim: '+(stamp!.lastPublish!.publishedAt | date:'dd.MM.yyyy HH:mm':'+0300') : 'Wikiye henüz gönderilmedi'}}</span>}
     @if(opened){
       <div class="modal-layer"><section class="modal wiki-modal" [attr.aria-busy]="busy">
         <header><span class="eyebrow">CONFLUENCE · BACKLOG</span><h2>Wiki gönderimini önizle</h2></header>
@@ -54,20 +55,24 @@ interface WikiPreview {
     }
   `,
   styles:[`
-    :host{display:inline-flex}.wiki-modal{width:min(1150px,96vw);max-width:1150px}.wiki-target{display:flex;justify-content:space-between;align-items:center;gap:16px}.wiki-target h3{margin:5px 0}.wiki-target p{margin:4px 0;color:var(--muted,#64748b);font-size:12px}
+    :host{display:inline-flex;align-items:center;gap:10px}.wiki-modal{width:min(1150px,96vw);max-width:1150px}.wiki-target{display:flex;justify-content:space-between;align-items:center;gap:16px}.wiki-target h3{margin:5px 0}.wiki-target p{margin:4px 0;color:var(--muted,#64748b);font-size:12px}
     .wiki-counts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:20px 0}.wiki-counts>div{padding:16px;border:1px solid var(--border,#dce5ef);border-radius:10px;background:var(--surface,#f7f9fc)}.wiki-counts span{display:block;font-size:12px;color:var(--muted,#64748b)}.wiki-counts strong{display:block;font-size:26px;margin-top:5px;font-variant-numeric:tabular-nums}.wiki-scope{overflow-wrap:anywhere}
     table{width:100%;min-width:760px}td{vertical-align:top}td:first-child{min-width:210px;max-width:320px;overflow-wrap:anywhere}td small{display:block;margin-top:5px;color:var(--muted,#64748b);font-size:12px}.wiki-hours{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.table-scroll{overflow-x:auto}footer{flex-wrap:wrap}
     @media(max-width:650px){.wiki-counts{grid-template-columns:repeat(2,minmax(0,1fr))}.wiki-target{align-items:flex-start;flex-direction:column}}
   `],
 })
-export class BacklogWikiComponent implements OnDestroy {
+export class BacklogWikiComponent implements OnInit, OnDestroy {
   @Input() items:BacklogItem[]=[];
   @Input() scope='';
   @Input() disabled=false;
   private api=inject(ApiService); private cdr=inject(ChangeDetectorRef); private toast=inject(SbToastService);
   private destroyed=false;
   opened=false; busy=false; publishing=false; error=''; status:WikiStatus|null=null; preview:WikiPreview|null=null;
+  /** Kept apart from status, which the dialog clears while it reloads. */
+  stamp:WikiStatus|null=null;
+  ngOnInit(){void this.loadStamp();}
   ngOnDestroy(){this.destroyed=true;}
+  private async loadStamp(){try{this.stamp=await this.api.get<WikiStatus>('/admin/confluence/backlog');}catch{this.stamp=null;}this.refresh();}
   private refresh(){if(!this.destroyed)this.cdr.detectChanges();}
   async open(){this.opened=true;await this.loadPreview();}
   close(){if(!this.busy){this.opened=false;this.preview=null;this.refresh();}}
@@ -88,7 +93,7 @@ export class BacklogWikiComponent implements OnDestroy {
     try{
       const result=await this.api.post<{itemCount:number;pageVersion:number}>('/admin/confluence/backlog',{itemIds:p.itemIds,scope:p.scope,generatedAt:p.generatedAt,fingerprint:p.fingerprint,confirmed:true});
       this.toast.success(`Backlog wiki sayfası güncellendi · ${result.itemCount} iş · Sürüm ${result.pageVersion}`);
-      this.opened=false;this.preview=null;
+      this.opened=false;this.preview=null;void this.loadStamp();
     }catch(e){this.error=String(e);this.preview=null;}
     finally{this.busy=false;this.publishing=false;this.refresh();}
   }

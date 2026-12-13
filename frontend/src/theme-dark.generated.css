@@ -654,6 +654,7 @@
  html[data-theme="dark"][data-theme] .board-filter-extra{border-top:1px solid var(--sb-border)}
  html[data-theme="dark"][data-theme] .btn.subtle{background:transparent;border-color:transparent;color:var(--sb-text-muted);box-shadow:none}
  html[data-theme="dark"][data-theme] .btn.subtle:hover{background:var(--sb-surface-sunken);color:var(--sb-text)}
+ html[data-theme="dark"][data-theme] .wiki-stamp{color:var(--sb-text-muted)}
  html[data-theme="dark"][data-theme][data-theme] .sprint-detail-actions .closing-action{border-color:var(--sb-warning-border);color:var(--sb-warning-fg);background:var(--sb-surface)}
  html[data-theme="dark"][data-theme][data-theme] .sprint-detail-actions .closing-action::before{border-left:1px solid var(--sb-border)}
  html[data-theme="dark"][data-theme][data-theme] .sprint-detail-actions .closing-action:hover{background:var(--sb-warning-bg);border-color:var(--sb-warning)}

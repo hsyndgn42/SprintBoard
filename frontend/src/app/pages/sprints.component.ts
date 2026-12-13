@@ -132,6 +132,7 @@ export class SprintsComponent implements OnInit, OnDestroy {
           @if (auth.isAdmin() && current.status === 'planned') { <button class="btn closing-action" (click)="start()">Sprinti başlat</button> }
           @if (auth.isAdmin() && wikiEnabled) { <button class="btn" [disabled]="wikiBusy" (click)="publishWiki()">{{ wikiBusy ? 'Wikiye gönderiliyor…' : (wikiUrl ? 'Wiki sayfasını güncelle' : 'Wikiye gönder') }}</button> }
           @if (wikiUrl) { <a class="btn subtle" [href]="wikiUrl" target="_blank" rel="noopener noreferrer">Wiki sayfası</a> }
+          @if (auth.isAdmin() && wikiEnabled) { <span class="wiki-stamp" [title]="wikiPublishedAt ? 'Sprint planı wikiye en son bu zamanda gönderildi' : ''">{{ wikiPublishedAt ? 'Wiki son gönderim: '+wikiTime(wikiPublishedAt) : 'Wikiye henüz gönderilmedi' }}</span> }
           @if (auth.isAdmin() && jira && !jira.jiraSprintId && current.status !== 'completed') { <button class="btn" [disabled]="jiraBusy" (click)="openJiraSprint()">{{ jiraBusy ? 'Jira sprinti açılıyor…' : (jira.state ? 'Jira sprintini tekrar dene' : 'Jira sprintini aç') }}</button>
             <button class="btn subtle" (click)="toggleJiraLink()">Jira'da açık sprinti bağla</button> }
           @else if (auth.isAdmin() && (jira?.pending || jira?.error || jira?.state==='FAILED' || jira?.state==='BLOCKED') && current.status !== 'completed') { <button class="btn subtle" [disabled]="jiraBusy" (click)="openJiraSprint()">{{ jira?.pending ? 'Jira sprintine aktar' : 'Jira sprintini tekrar dene' }}</button> }
@@ -417,7 +418,7 @@ export class SprintDetailComponent implements OnInit, OnDestroy {
     finally{if(version===this.sprintLoadVersion)this.cdr.detectChanges();}
   }
 
-  wikiEnabled=false; wikiUrl=''; wikiBusy=false; wikiError=''; wikiMessage='';
+  wikiEnabled=false; wikiUrl=''; wikiPublishedAt=''; wikiBusy=false; wikiError=''; wikiMessage='';
   jira:JiraSprintStatus|null=null; jiraBusy=false; jiraError=''; jiraLinkOpen=false; jiraSprintIdInput='';
   jiraCandidates:{id:string;name:string;state:string}[]=[]; jiraCandidatesBusy=false; jiraCandidatesError='';
   /** The board is only read when the panel opens, so the page never spends a Jira call it may not need. */
@@ -464,14 +465,19 @@ export class SprintDetailComponent implements OnInit, OnDestroy {
   }
   /** A missing or disabled Confluence setup simply hides the button; it is not an error. */
   private async loadWikiLink(id: string): Promise<void> {
-    try { const link=await this.api.get<{enabled:boolean;pageUrl:string}>(`/admin/confluence/sprint/${encodeURIComponent(id)}`); if(this.sprint?.id!==id)return; this.wikiEnabled=link.enabled; this.wikiUrl=link.pageUrl; }
-    catch { this.wikiEnabled=false; this.wikiUrl=''; }
+    try { const link=await this.api.get<{enabled:boolean;pageUrl:string;publishedAt:string}>(`/admin/confluence/sprint/${encodeURIComponent(id)}`); if(this.sprint?.id!==id)return; this.wikiEnabled=link.enabled; this.wikiUrl=link.pageUrl; this.wikiPublishedAt=link.publishedAt||''; }
+    catch { this.wikiEnabled=false; this.wikiUrl=''; this.wikiPublishedAt=''; }
     finally { this.cdr.detectChanges(); }
+  }
+  /** Publish times are stored in UTC; the team reads them in Turkish time. */
+  wikiTime(iso: string): string {
+    const d=new Date(iso); if(isNaN(d.getTime()))return iso;
+    return d.toLocaleString('tr-TR',{timeZone:'Europe/Istanbul',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});
   }
   async publishWiki(): Promise<void> {
     const id=this.sprint?.id; if(!id||this.wikiBusy)return;
     this.wikiBusy=true;this.wikiError='';this.wikiMessage='';this.cdr.detectChanges();
-    try { const result=await this.api.post<{pageUrl:string}>(`/admin/confluence/sprint/${encodeURIComponent(id)}`,{}); this.wikiUrl=result.pageUrl; this.wikiMessage='Sprint planı wikiye gönderildi.'; }
+    try { const result=await this.api.post<{pageUrl:string}>(`/admin/confluence/sprint/${encodeURIComponent(id)}`,{}); this.wikiUrl=result.pageUrl; this.wikiPublishedAt=new Date().toISOString(); this.wikiMessage='Sprint planı wikiye gönderildi.'; }
     catch(error){ this.wikiError=String(error); }
     finally { this.wikiBusy=false;this.cdr.detectChanges(); }
   }
