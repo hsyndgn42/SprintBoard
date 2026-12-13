@@ -15,7 +15,7 @@ if not errorlevel 1 (
     exit /b 0
   )
 )
-if not exist "target\sprintboard-service-0.1.0.jar" (
+if not exist "target\sprintboard-service-0.2.0.jar" (
   echo SprintBoard paketi bulunamadi. Once README.md icindeki derleme adimini calistirin: mvn clean package
   pause
   exit /b 1
@@ -31,7 +31,7 @@ if defined SPRINTBOARD_DB_URL (
   echo SprintBoard: %SPRINTBOARD_URL%  ^(Oracle^)
   echo Kapatmak icin bu pencerede Ctrl+C kullanin.
   start "" "%SPRINTBOARD_URL%"
-  java -jar "target\sprintboard-service-0.1.0.jar"
+  java -jar "target\sprintboard-service-0.2.0.jar"
   pause
   exit /b
 )
@@ -59,7 +59,7 @@ echo SprintBoard: %SPRINTBOARD_URL%
 echo Veritabani: %SPRINTBOARD_DB_PATH%.mv.db
 echo Kapatmak icin bu pencerede Ctrl+C kullanin.
 start "" "%SPRINTBOARD_URL%"
-java -jar "target\sprintboard-service-0.1.0.jar" "--spring.datasource.url=jdbc:h2:file:%SPRINTBOARD_DB_PATH%%SPRINTBOARD_DB_OPTIONS%"
+java -jar "target\sprintboard-service-0.2.0.jar" "--spring.datasource.url=jdbc:h2:file:%SPRINTBOARD_DB_PATH%%SPRINTBOARD_DB_OPTIONS%"
 pause
 exit /b
 

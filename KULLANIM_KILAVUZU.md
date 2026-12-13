@@ -645,7 +645,7 @@ Bu **web üzerinden kimlik doğrulamasız sıfırlama değildir.** HTTP kurtarma
 2. Kendi etkileşimli PowerShell/terminalinizde proje köküne geçip çalıştırın:
 
    ```powershell
-   java -jar target\sprintboard-service-0.1.0.jar --recover-admin
+   java -jar target\sprintboard-service-0.2.0.jar --recover-admin
    ```
 
 3. Mevcut `.mv.db` dosyasının tam yolunu girin. Varsayılan kurulumda bu, proje kökündeki `service\data\sprintboard.mv.db` dosyasıdır. `SPRINTBOARD_DB_PATH` ile farklı bir konum kullanıyorsanız onun yolunu girin; araç varsayılan dosyayı tahmin etmez. Yalnız bu ürünün `sa` / boş DB parolalı, yerel dosya kurulumu desteklenir.

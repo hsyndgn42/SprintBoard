@@ -194,7 +194,7 @@ Canlıdan bağımsız, ayrı port ve ayrı H2 dosyasıyla; Jira ve Slack işçil
 ```powershell
 $env:SPRINTBOARD_PORT = "4190"
 $env:SPRINTBOARD_DB_PATH = "$env:USERPROFILE\sprintboard-multiteam\sprintboard"
-java -jar target\sprintboard-service-0.1.0.jar `
+java -jar target\sprintboard-service-0.2.0.jar `
   --sprintboard.jira.worker-enabled=false `
   --sprintboard.slack.worker-enabled=false `
   --sprintboard.slack.digest.scheduler-enabled=false

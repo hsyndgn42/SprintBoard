@@ -36,7 +36,7 @@ COPY --from=ui /src/service/src/main/resources/static/ service/src/main/resource
 RUN mvn -B -s /tmp/maven-settings.xml package -DskipTests -Dexec.skip=true
 
 FROM ${RUNTIME_IMAGE}
-COPY --from=build /src/target/sprintboard-service-0.1.0.jar /deployments/sprintboard.jar
+COPY --from=build /src/target/sprintboard-service-0.2.0.jar /deployments/sprintboard.jar
 USER root
 # OpenShift runs the container with a random UID in group 0, so the working directory must be group-writable.
 RUN mkdir -p /data && chgrp -R 0 /data && chmod -R g=u /data

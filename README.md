@@ -40,7 +40,7 @@ Proje kökünde:
 mvn clean package
 ```
 
-Maven sırasıyla `npm ci`, Angular production derlemesi ve Java testlerini çalıştırır. Çıktı: `target\sprintboard-service-0.1.0.jar`.
+Maven sırasıyla `npm ci`, Angular production derlemesi ve Java testlerini çalıştırır. Çıktı: `target\sprintboard-service-0.2.0.jar`.
 
 - Testleri atlamak için: `mvn clean package -DskipTests` (önerilmez).
 - Çalışan uygulama JAR dosyasını kilitler. Yeniden derlemeden önce uygulamayı durdurun.
@@ -63,7 +63,7 @@ start-sprintboard.cmd
 Betik kullanmadan:
 
 ```powershell
-java -jar target\sprintboard-service-0.1.0.jar
+java -jar target\sprintboard-service-0.2.0.jar
 ```
 
 ### Oracle 19c
