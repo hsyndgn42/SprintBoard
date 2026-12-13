@@ -37,7 +37,7 @@ public class JiraEpicService {
    long issueId=created.path("id").asLong();
    if(key.isBlank())throw new IllegalStateException("Jira epic anahtarı dönmedi.");
    db.update("UPDATE jira_issue_link SET jira_issue_id=?,jira_issue_key=?,state='SENT',last_error='',updated_at=? WHERE id=?",issueId,key,now(),linkId);
-   db.update("UPDATE roadmap_item SET jira_epic_key=? WHERE id=?",key,roadmapId);
+   db.update("UPDATE roadmap_item SET jira_epic_key=? WHERE id=? AND tenant_id=?",key,roadmapId,Tenant.id());
    audit(roadmapId,"epic-created",Map.of("epicKey",key,"issueId",issueId));
    return Map.of("roadmapId",roadmapId,"jiraEpicKey",key,"jiraIssueId",issueId);
   }catch(RuntimeException failure){
@@ -90,7 +90,7 @@ public class JiraEpicService {
   long issueId=issue.path("id").asLong();
 
   adopt(roadmapId,issueId,key);
-  db.update("UPDATE roadmap_item SET jira_epic_key=? WHERE id=?",key,roadmapId);
+  db.update("UPDATE roadmap_item SET jira_epic_key=? WHERE id=? AND tenant_id=?",key,roadmapId,Tenant.id());
   audit(roadmapId,"epic-linked",Map.of("epicKey",key,"issueId",issueId));
   return Map.of("roadmapId",roadmapId,"jiraEpicKey",key,"jiraIssueId",issueId,"summary",fields.path("summary").asText(""));
  }
@@ -100,7 +100,7 @@ public class JiraEpicService {
   var roadmap=roadmap(roadmapId);
   String key=text(roadmap,"jira_epic_key");
   if(key.isBlank())throw new IllegalArgumentException("Bu roadmap bir epic'e bağlı değil.");
-  db.update("UPDATE roadmap_item SET jira_epic_key=NULL WHERE id=?",roadmapId);
+  db.update("UPDATE roadmap_item SET jira_epic_key=NULL WHERE id=? AND tenant_id=?",roadmapId,Tenant.id());
   db.update("DELETE FROM jira_issue_link WHERE local_kind='roadmap' AND local_id=?",roadmapId);
   audit(roadmapId,"epic-unlinked",Map.of("epicKey",key));
   return Map.of("roadmapId",roadmapId,"jiraEpicKey","","removedFromJira",false);
@@ -119,7 +119,7 @@ public class JiraEpicService {
  }
 
  private Map<String,Object> roadmap(String roadmapId){
-  var rows=db.queryForList("SELECT id,title,description,priority,reference_id,jira_epic_key FROM roadmap_item WHERE id=?",roadmapId);
+  var rows=db.queryForList("SELECT id,title,description,priority,reference_id,jira_epic_key FROM roadmap_item WHERE id=? AND tenant_id=?",roadmapId,Tenant.id());
   if(rows.isEmpty())throw new IllegalArgumentException("Roadmap kaydı bulunamadı.");
   return rows.getFirst();
  }
@@ -150,7 +150,7 @@ public class JiraEpicService {
  private void audit(String roadmapId,String action,Map<String,Object> detail){
   try{
    var details=new LinkedHashMap<String,Object>(detail);details.put("actor",TaskActivity.actor());
-   db.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json) VALUES(?,?,?,?,?)",Timestamp.from(clock.instant()),"jira",roadmapId,action,mapper.writeValueAsString(details));
+   db.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json,tenant_id) VALUES(?,?,?,?,?,?)",Timestamp.from(clock.instant()),"jira",roadmapId,action,mapper.writeValueAsString(details),Tenant.present()?Tenant.id():null);
   }catch(Exception ignored){/* Auditing must never hide the real outcome. */}
  }
 }

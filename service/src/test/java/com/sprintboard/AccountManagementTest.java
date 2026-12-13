@@ -33,9 +33,7 @@ class AccountManagementTest {
     jdbc.update("DELETE FROM login_throttle");
     jdbc.update("DELETE FROM audit_event WHERE entity_type='account'");
     jdbc.update("DELETE FROM app_user");
-    mvc.perform(post("/api/auth/setup").with(csrf()).contentType(MediaType.APPLICATION_JSON)
-        .content(mapper.writeValueAsString(Map.of("username","admin", "password",PASSWORD))))
-        .andExpect(status().isCreated());
+    TestAccounts.teamAdmin(jdbc, PASSWORD);
     admin = login("admin", PASSWORD);
     mvc.perform(post("/api/admin/users").session(admin).with(csrf()).contentType(MediaType.APPLICATION_JSON)
         .content(mapper.writeValueAsString(Map.of("username","viewer", "password",PASSWORD))))
@@ -164,7 +162,7 @@ class AccountManagementTest {
     }
     mvc.perform(post("/api/admin/users/viewer/password").session(admin).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{\"password\":null}"))
         .andExpect(status().isBadRequest());
-    assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM audit_event WHERE entity_type='account'", Integer.class));
+    assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM audit_event WHERE entity_type='account'", Integer.class)); // Only the viewer's creation; the PO is seeded directly.
     assertNotNull(login("admin", PASSWORD)); assertNotNull(login("viewer", PASSWORD));
   }
 
@@ -226,21 +224,21 @@ class AccountManagementTest {
 
   @Test void auditRecordsActorWithoutSecretsAndProductDataIsUnchanged() throws Exception {
     mvc.perform(get("/api/health")).andExpect(status().isOk())
-        .andExpect(jsonPath("$.schemaVersion").value(47)).andExpect(jsonPath("$.backupSchemaVersion").value(42));
+        .andExpect(jsonPath("$.schemaVersion").value(47)).andExpect(jsonPath("$.backupSchemaVersion").value(43));
     String before = mapper.readTree(mvc.perform(get("/api/export").session(admin)).andReturn().getResponse().getContentAsString()).path("tables").toString();
     active(false); active(false); reset(NEW_PASSWORD); active(true);
     String history = mvc.perform(get("/api/admin/account-events").session(admin)).andExpect(status().isOk())
         .andExpect(jsonPath("$[0].actor").value("admin"))
         .andExpect(jsonPath("$[0].action").value("USER_ENABLED"))
         .andReturn().getResponse().getContentAsString();
-    assertEquals(5, mapper.readTree(history).size()); // Repeated disable is a no-op.
+    assertEquals(4, mapper.readTree(history).size()); // Repeated disable is a no-op; the PO is seeded without an event.
     String users = mvc.perform(get("/api/admin/users").session(admin)).andReturn().getResponse().getContentAsString();
     String rawEvents = jdbc.queryForList("SELECT detail_json FROM audit_event WHERE entity_type='account'",String.class).toString();
     for (String output : new String[]{history, users, rawEvents}) {
       assertFalse(output.contains(PASSWORD)); assertFalse(output.contains(NEW_PASSWORD)); assertFalse(output.contains("$2a$"));
     }
     var exported = mapper.readTree(mvc.perform(get("/api/export").session(admin)).andReturn().getResponse().getContentAsString());
-    assertEquals(42, exported.path("schemaVersion").asInt());
+    assertEquals(BackupService.SCHEMA_VERSION, exported.path("schemaVersion").asInt());
     assertEquals(before, exported.path("tables").toString());
     assertFalse(exported.path("tables").has("app_user"));
     assertFalse(exported.path("tables").has("audit_event"));

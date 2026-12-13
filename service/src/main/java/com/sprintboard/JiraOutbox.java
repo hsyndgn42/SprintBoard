@@ -58,7 +58,7 @@ public class JiraOutbox {
  public void enqueueSprint(String sprintId){
   if(sprintId==null||sprintId.isBlank())return;
   if(!configs.load().enabled())return;
-  for(String backlogId:db.queryForList("SELECT backlog_id FROM sprint_task WHERE sprint_id=? AND backlog_id IS NOT NULL",String.class,sprintId))claim(backlogId);
+  for(String backlogId:db.queryForList("SELECT t.backlog_id FROM sprint_task t JOIN sprint s ON s.id=t.sprint_id AND s.tenant_id=? WHERE t.sprint_id=? AND t.backlog_id IS NOT NULL",String.class,Tenant.id(),sprintId))claim(backlogId);
  }
 
  /** Returns false when a row already exists, which is how a re-add to another sprint stays silent. */
@@ -77,7 +77,7 @@ public class JiraOutbox {
   * unsent, so only an attempt that has not reached Jira yet is withdrawn.
   */
  public void reserveScopeChanged(String taskId){
-  var rows=db.queryForList("SELECT backlog_id FROM sprint_task WHERE id=?",String.class,taskId);
+  var rows=db.queryForList("SELECT t.backlog_id FROM sprint_task t JOIN sprint s ON s.id=t.sprint_id AND s.tenant_id=? WHERE t.id=?",String.class,Tenant.id(),taskId);
   if(rows.isEmpty())return;
   String backlogId=rows.getFirst();
   if(backlogId==null||backlogId.isBlank())return;
@@ -87,6 +87,7 @@ public class JiraOutbox {
 
  /** Lets an operator push a blocked or failed item again once the cause is fixed. */
  public void retry(String backlogId){
+  if(db.queryForObject("SELECT COUNT(*) FROM backlog_item WHERE id=? AND tenant_id=?",Integer.class,backlogId,Tenant.id())==0)throw new IllegalArgumentException("Backlog kaydı bulunamadı.");
   if(supportScoped(db,backlogId))throw new IllegalArgumentException("Bu defect Defect Support kapsamında çözülüyor; PBI açılmaz. TDEF kaydı üzerinden takip edin.");
   var rows=db.queryForList("SELECT id,state FROM jira_issue_link WHERE local_kind='backlog' AND local_id=?",backlogId);
   if(rows.isEmpty()){

@@ -76,9 +76,31 @@ public class WorkspaceService {
   }
   private Map<String,Object> auditDetails(Object details){var m=new LinkedHashMap<String,Object>();if(details instanceof Map<?,?> values)values.forEach((k,v)->m.put(k.toString(),v));m.put("actor",TaskActivity.actor());return m;}
   private void audit(String type, String entityId, String action, Object details) {
-    jdbc.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json) VALUES (?,?,?,?,?)",
-        Timestamp.from(Instant.now()), type, entityId, action, json(auditDetails(details)));
+    jdbc.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json,tenant_id) VALUES (?,?,?,?,?,?)",
+        Timestamp.from(Instant.now()), type, entityId, action, json(auditDetails(details)), Tenant.present() ? Tenant.id() : null);
     if(type.equals("task"))TaskActivity.record(jdbc,mapper,entityId,action,details);
+  }
+  // Another team's id must behave exactly like an id that does not exist.
+  private boolean ownsSprint(String sprintId) {
+    return jdbc.queryForObject("SELECT COUNT(*) FROM sprint WHERE id=? AND tenant_id=?", Integer.class, sprintId, Tenant.id()) > 0;
+  }
+  private boolean ownsMember(String memberId) {
+    return jdbc.queryForObject("SELECT COUNT(*) FROM member WHERE id=? AND tenant_id=?", Integer.class, memberId, Tenant.id()) > 0;
+  }
+  private List<Map<String, Object>> lockSprint(String sprintId) {
+    return jdbc.queryForList("SELECT id FROM sprint WHERE id=? AND tenant_id=? FOR UPDATE", sprintId, Tenant.id());
+  }
+  /** Sprint of a task, only when that sprint belongs to the current team. */
+  private List<String> taskSprint(String taskId) {
+    return jdbc.queryForList("SELECT t.sprint_id FROM sprint_task t JOIN sprint s ON s.id=t.sprint_id WHERE t.id=? AND s.tenant_id=?", String.class, taskId, Tenant.id());
+  }
+  private static final String DEFAULT_ESTIMATION_MODE = "SIZE_AND_HOURS";
+  /** A new team has no settings rows yet; the estimation mode row doubles as the team's write lock, so it must exist. */
+  private String lockSettings() {
+    jdbc.update("INSERT INTO product_setting(tenant_id,setting_key,setting_value) SELECT ?,'estimation_mode',? FROM team WHERE id=?"
+        + " AND NOT EXISTS (SELECT 1 FROM product_setting WHERE tenant_id=? AND setting_key='estimation_mode')",
+        Tenant.id(), DEFAULT_ESTIMATION_MODE, Tenant.id(), Tenant.id());
+    return jdbc.queryForObject("SELECT setting_value FROM product_setting WHERE tenant_id=? AND setting_key='estimation_mode' FOR UPDATE", String.class, Tenant.id());
   }
 
   public List<Map<String, Object>> sprints() {
@@ -89,12 +111,12 @@ public class WorkspaceService {
         (SELECT COUNT(*) FROM sprint_task t WHERE t.sprint_id=s.id AND %1$s) delivery_count,
         (SELECT COUNT(*) FROM sprint_task t WHERE t.sprint_id=s.id AND t.status='done' AND %1$s) delivery_done,
         (SELECT COUNT(*) FROM sprint_task t WHERE t.sprint_id=s.id AND t.status='undone' AND %1$s) delivery_undone
-      FROM sprint s ORDER BY s.\"NUMBER\" DESC
+      FROM sprint s WHERE s.tenant_id=? ORDER BY s.\"NUMBER\" DESC
       """.formatted(DELIVERY_FILTER), (rs, row) -> map("id", rs.getString("id"), "number", rs.getInt("number"), "name", rs.getString("name"),
         "goal", rs.getString("goal"), "start", date(rs, "start_date"), "end", date(rs, "end_date"),
         "status", rs.getString("status"), "storyPointsAvailable", rs.getBoolean("story_points_available"),
         "taskCount", rs.getInt("task_count"), "doneCount", rs.getInt("done_count"), "undoneCount", rs.getInt("undone_count"),
-        "deliveryTaskCount", rs.getInt("delivery_count"), "deliveryDoneCount", rs.getInt("delivery_done"), "deliveryUndoneCount", rs.getInt("delivery_undone")));
+        "deliveryTaskCount", rs.getInt("delivery_count"), "deliveryDoneCount", rs.getInt("delivery_done"), "deliveryUndoneCount", rs.getInt("delivery_undone")), Tenant.id());
   }
   @SuppressWarnings("unchecked")
   /**
@@ -133,6 +155,7 @@ public class WorkspaceService {
   }
 
   public Map<String, Object> sprint(String id) {
+    if (!ownsSprint(id)) return null;
     var frozen=closures.read(id);
     if(frozen!=null){var result=new LinkedHashMap<>((Map<String,Object>)frozen.get("sprint"));result.put("closureFrozen",true);result.put("closedAt",frozen.get("closedAt"));result.put("closureSettings",frozen.get("settings"));defects.enrichReporterNames((List<Map<String,Object>>)result.get("items"));return result;}
     List<Map<String, Object>> rows = sprints().stream().filter(row -> id.equals(row.get("id"))).toList();
@@ -185,15 +208,15 @@ public class WorkspaceService {
     double sprintAvailable = activeCapacity.stream().mapToDouble(row -> ((Number) row.get("availableHours")).doubleValue()).sum();
     double sprintPlanned = activeCapacity.stream().mapToDouble(row -> ((Number) row.get("plannedHours")).doubleValue()).sum();
     LocalDate today = LocalDate.now(java.time.ZoneId.of("Europe/Istanbul"));
-    long[] backlogCounts = jdbc.queryForObject("SELECT COUNT(*),COUNT(roadmap_id),COUNT(CASE WHEN state='Ready' THEN 1 END),COUNT(CASE WHEN state='IN_SPRINT' THEN 1 END) FROM backlog_item",
-        (rs, row) -> new long[] { rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getLong(4) });
+    long[] backlogCounts = jdbc.queryForObject("SELECT COUNT(*),COUNT(roadmap_id),COUNT(CASE WHEN state='Ready' THEN 1 END),    COUNT(CASE WHEN state='IN_SPRINT' THEN 1 END) FROM backlog_item WHERE tenant_id=?",
+            (rs, row) -> new long[] { rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getLong(4) }, Tenant.id());
     Map<String, Object> activeSprint = all.stream().filter(row -> "active".equals(row.get("status"))).findFirst().orElse(null);
     ActiveSprintSignals signals = activeSignals(activeId, activeSprint, today);
     return map("totalSprints", all.size(), "completedSprints", completed.size(), "activeSprints", all.stream().filter(s->"active".equals(s.get("status"))).count(), "plannedSprints", all.stream().filter(s->"planned".equals(s.get("status"))).count(), "deliveredTasks", done, "undoneTasks", undone,
         "deliveryRate", deliveryTotal == 0 ? null : Math.round(100.0 * done / deliveryTotal),
         "activeSprint", activeSprint,
         "recentSprints", completed.stream().limit(5).toList(),
-        "roadmapCount", jdbc.queryForObject("SELECT COUNT(*) FROM roadmap_item", Integer.class),
+        "roadmapCount", jdbc.queryForObject("SELECT COUNT(*) FROM roadmap_item WHERE tenant_id=?", Integer.class, Tenant.id()),
         "backlogCount", backlogCounts[0], "backlogLinkedCount", backlogCounts[1],
         "backlogReadyCount", backlog().stream().filter(item -> Boolean.TRUE.equals(((Map<?,?>)item.get("readiness")).get("ready"))).count(), "backlogInSprintCount", backlogCounts[3],
         "activeMemberCount", team().stream().filter(p->((Number)p.get("active")).intValue()==1).count(),
@@ -330,7 +353,8 @@ public class WorkspaceService {
   }
 
   public Map<String, Object> settings() {
-    String mode = jdbc.queryForObject("SELECT setting_value FROM product_setting WHERE setting_key='estimation_mode'", String.class);
+    var modes = jdbc.queryForList("SELECT setting_value FROM product_setting WHERE tenant_id=? AND setting_key='estimation_mode'", String.class, Tenant.id());
+    String mode = modes.isEmpty() ? DEFAULT_ESTIMATION_MODE : modes.getFirst();
     if ("HOURS_ONLY".equals(mode)) mode = "SIZE_AND_HOURS";
     if ("HOURS_AND_POINTS".equals(mode)) mode = "POINTS_AND_HOURS";
     var history=schedules.history();var p=schedules.at(LocalDate.now(java.time.ZoneId.of("Europe/Istanbul")));
@@ -341,10 +365,10 @@ public class WorkspaceService {
   @Transactional public Map<String,Object> updateWorkSettings(Map<String,Object> input){schedules.update(input);return settings();}
 
   public List<Map<String, Object>> bauTemplates() {
-    return jdbc.query("SELECT * FROM bau_template ORDER BY sort_order,id", (rs, row) -> map(
+    return jdbc.query("SELECT * FROM bau_template WHERE tenant_id=? ORDER BY sort_order,id", (rs, row) -> map(
         "id", rs.getString("id"), "title", rs.getString("title"), "workKind", rs.getString("work_kind"),
         "mode", rs.getString("mode"), "daysPerMember", rs.getDouble("days_per_member"),
-        "active", rs.getBoolean("active"), "sortOrder", rs.getInt("sort_order")));
+        "active", rs.getBoolean("active"), "sortOrder", rs.getInt("sort_order")), Tenant.id());
   }
 
   @Transactional
@@ -354,9 +378,9 @@ public class WorkspaceService {
     String mode = validBauMode(input);
     double days = validBauDays(input, mode);
     String newId = id("bau");
-    int order = jdbc.queryForObject("SELECT COALESCE(MAX(sort_order),0)+10 FROM bau_template", Integer.class);
-    jdbc.update("INSERT INTO bau_template(id,title,work_kind,\"MODE\",days_per_member,active,sort_order) VALUES (?,?,?,?,?,true,?)",
-        newId, title, "BAU", mode, days, order);
+    int order = jdbc.queryForObject("SELECT COALESCE(MAX(sort_order),0)+10 FROM bau_template WHERE tenant_id=?", Integer.class, Tenant.id());
+    jdbc.update("INSERT INTO bau_template(id,title,work_kind,\"MODE\",days_per_member,active,sort_order,tenant_id) VALUES (?,?,?,?,?,true,?,?)",
+        newId, title, "BAU", mode, days, order, Tenant.id());
     audit("bau-template", newId, "created", map("title", title, "mode", mode, "days", days));
     return bauTemplates().stream().filter(row -> newId.equals(row.get("id"))).findFirst().orElseThrow();
   }
@@ -367,11 +391,11 @@ public class WorkspaceService {
     if (existing == null) return null;
     String title = validBauTitle(input);
     ensureUniqueBauTitle(title, templateId);
-    String mode = "bau-leave".equals(templateId) ? "LEAVE" : validBauMode(input);
+    String mode = "LEAVE".equals(existing.get("workKind")) ? "LEAVE" : validBauMode(input);
     double days = "LEAVE".equals(mode) ? 0 : validBauDays(input, mode);
     boolean active = Boolean.TRUE.equals(input.get("active"));
-    jdbc.update("UPDATE bau_template SET title=?,\"MODE\"=?,days_per_member=?,active=? WHERE id=?",
-        title, mode, days, active, templateId);
+    jdbc.update("UPDATE bau_template SET title=?,\"MODE\"=?,days_per_member=?,active=? WHERE id=? AND tenant_id=?",
+        title, mode, days, active, templateId, Tenant.id());
     audit("bau-template", templateId, "updated", map("title", title, "mode", mode, "days", days, "active", active));
     return bauTemplates().stream().filter(row -> templateId.equals(row.get("id"))).findFirst().orElseThrow();
   }
@@ -383,8 +407,8 @@ public class WorkspaceService {
   }
   private void ensureUniqueBauTitle(String title, String exceptId) {
     int count = exceptId == null
-        ? jdbc.queryForObject("SELECT COUNT(*) FROM bau_template WHERE LOWER(title)=LOWER(?)", Integer.class, title)
-        : jdbc.queryForObject("SELECT COUNT(*) FROM bau_template WHERE LOWER(title)=LOWER(?) AND id<>?", Integer.class, title, exceptId);
+        ? jdbc.queryForObject("SELECT COUNT(*) FROM bau_template WHERE tenant_id=? AND LOWER(title)=LOWER(?)", Integer.class, Tenant.id(), title)
+        : jdbc.queryForObject("SELECT COUNT(*) FROM bau_template WHERE tenant_id=? AND LOWER(title)=LOWER(?) AND id<>?", Integer.class, Tenant.id(), title, exceptId);
     if (count > 0)
       throw new IllegalArgumentException("Bu BAU şablonu zaten var.");
   }
@@ -406,7 +430,8 @@ public class WorkspaceService {
     String mode = text(input, "estimationMode");
     if (!List.of("SIZE_AND_HOURS", "POINTS_AND_HOURS").contains(mode))
       throw new IllegalArgumentException("Tahmin yöntemi geçersiz.");
-    jdbc.update("UPDATE product_setting SET setting_value=? WHERE setting_key='estimation_mode'", mode);
+    lockSettings();
+    jdbc.update("UPDATE product_setting SET setting_value=? WHERE tenant_id=? AND setting_key='estimation_mode'", mode, Tenant.id());
     audit("settings", "estimation_mode", "updated", map("mode", mode));
     return settings();
   }
@@ -414,10 +439,10 @@ public class WorkspaceService {
     return jdbc.query("""
       SELECT r.*, (SELECT COUNT(*) FROM backlog_item b WHERE b.roadmap_id=r.id) backlog_count,
       (SELECT COUNT(*) FROM backlog_item b JOIN sprint_task t ON t.backlog_id=b.id WHERE b.roadmap_id=r.id AND t.status='done') done_count
-      FROM roadmap_item r ORDER BY r.created_at DESC
+      FROM roadmap_item r WHERE r.tenant_id=? ORDER BY r.created_at DESC
       """, (rs, row) -> map("id", rs.getString("id"), "title", rs.getString("title"), "description", rs.getString("description"),
         "kind",rs.getString("item_kind"),"referenceId",rs.getString("reference_id"),"jiraEpicKey",rs.getString("jira_epic_key"),
-        "status", rs.getString("status"), "priority", rs.getString("priority"), "targetDate", date(rs, "target_date"), "backlogCount", rs.getInt("backlog_count"), "doneCount", rs.getInt("done_count")));
+        "status", rs.getString("status"), "priority", rs.getString("priority"), "targetDate", date(rs, "target_date"), "backlogCount", rs.getInt("backlog_count"), "doneCount", rs.getInt("done_count")), Tenant.id());
   }
   public List<Map<String, Object>> backlog() {
     var result = jdbc.query("""
@@ -429,7 +454,7 @@ public class WorkspaceService {
       LEFT JOIN jira_issue_link j ON j.local_kind='backlog' AND j.local_id=b.id
       LEFT JOIN jira_task_sync ts ON ts.task_id=t.id
       LEFT JOIN defect_reserve_link dl ON dl.task_id=t.id
-      LEFT JOIN roadmap_item r ON r.id=b.roadmap_id ORDER BY b.created_at DESC,b.id DESC
+      LEFT JOIN roadmap_item r ON r.id=b.roadmap_id WHERE b.tenant_id=? ORDER BY b.created_at DESC,b.id DESC
       """, (rs, row) -> map("id", rs.getString("id"), "roadmapId", rs.getString("roadmap_id"),
         "title", rs.getString("title"), "criteria", rs.getString("criteria"), "workKind", rs.getString("work_kind"),
         "type", rs.getString("type"), "taskCategory", rs.getString("task_category"), "taskSubtype", rs.getString("task_subtype"),
@@ -440,7 +465,7 @@ public class WorkspaceService {
         "jiraKey",rs.getString("jira_issue_key"),"jiraState",rs.getString("jira_state"),"jiraError",rs.getString("jira_error"),
         "jiraAssignNote",Objects.toString(rs.getString("jira_assign_note"),""),
         "supportScoped","DEFECT".equals(rs.getString("task_category"))&&rs.getString("reserve_task_id")!=null,
-        "priority",rs.getString("priority"),"ownerId",rs.getString("owner_id"),"ownerName",rs.getString("owner_name"),"ownerActive",rs.getBoolean("owner_active")));
+        "priority",rs.getString("priority"),"ownerId",rs.getString("owner_id"),"ownerName",rs.getString("owner_name"),"ownerActive",rs.getBoolean("owner_active")), Tenant.id());
     defects.enrich(result,"id");
     jiraOutbox.enrichDefectKeys(result,"title");
     planning.enrich(result);
@@ -450,12 +475,12 @@ public class WorkspaceService {
   public List<Map<String,Object>> team() {
     var rows=legacyTeam();var today=LocalDate.now(java.time.ZoneId.of("Europe/Istanbul"));
     for(var row:rows){var periods=participation.periods(row.get("id").toString());row.put("active",participation.at(row.get("id").toString(),today)?1:0);row.put("participationCount",periods.size());if(!periods.isEmpty()){var latest=periods.getLast();row.put("participationJoinedOn",latest.joinedOn());row.put("participationLeftOn",latest.leftOn());row.put("participationClosed",latest.closed());}}
-    var photos=new HashMap<String,String>();jdbc.query("SELECT member_id,image_data FROM member_photo",rs->{photos.put(rs.getString(1),rs.getString(2));});
+    var photos=new HashMap<String,String>();jdbc.query("SELECT p.member_id,p.image_data FROM member_photo p JOIN member m ON m.id=p.member_id WHERE m.tenant_id=?",rs->{photos.put(rs.getString(1),rs.getString(2));},Tenant.id());
     for(var row:rows)row.put("photoDataUrl",photos.get(row.get("id").toString()));
     return rows;
   }
   @Transactional public Map<String,Object> saveMemberPhoto(String memberId,Map<String,Object> input){
-    if(jdbc.queryForList("SELECT id FROM member WHERE id=? FOR UPDATE",memberId).isEmpty())return null;
+    if(jdbc.queryForList("SELECT id FROM member WHERE id=? AND tenant_id=? FOR UPDATE",memberId,Tenant.id()).isEmpty())return null;
     String photo=MemberPhoto.normalize(text(input,"photoDataUrl"));
     if(photo.isEmpty())jdbc.update("DELETE FROM member_photo WHERE member_id=?",memberId);
     else Sql.upsert(jdbc,"member_photo","member_id","image_data",memberId,photo);
@@ -475,10 +500,10 @@ public class WorkspaceService {
     return result;
   }
   private List<Map<String, Object>> legacyTeam() {
-    return jdbc.query("SELECT * FROM member ORDER BY active DESC,name", (rs, row) -> map("id", rs.getString("id"),
+    return jdbc.query("SELECT * FROM member WHERE tenant_id=? ORDER BY active DESC,name", (rs, row) -> map("id", rs.getString("id"),
         "name", rs.getString("name"), "title", rs.getString("title"), "role", rs.getString("role"),
         "teamRole", rs.getString("team_role"), "engagement", rs.getString("engagement"), "active", rs.getBoolean("active") ? 1 : 0,
-        "joinedOn", date(rs, "joined_on"), "leftOn", date(rs, "left_on"), "jiraUsername", Objects.toString(rs.getString("jira_username"), "")));
+        "joinedOn", date(rs, "joined_on"), "leftOn", date(rs, "left_on"), "jiraUsername", Objects.toString(rs.getString("jira_username"), "")), Tenant.id());
   }
   private boolean isSupport(Map<String, Object> member) {
     return "support".equalsIgnoreCase(String.valueOf(member.get("engagement")));
@@ -505,9 +530,9 @@ public class WorkspaceService {
     String engagement = engagement(input);
     String newId = id("member");
     String joinedOn = text(input, "joinedOn");
-    jdbc.update("INSERT INTO member(id,name,title,role,team_role,engagement,active,joined_on,left_on,jira_username) VALUES (?,?,?,?,?,?,?,?,?,?)", newId, name, text(input, "title"),
+    jdbc.update("INSERT INTO member(id,name,title,role,team_role,engagement,active,joined_on,left_on,jira_username,tenant_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)", newId, name, text(input, "title"),
         text(input, "role"), text(input, "teamRole"), engagement,
-        true, joinedOn.isBlank() ? null : java.sql.Date.valueOf(joinedOn), null, jiraUsername(input));
+        true, joinedOn.isBlank() ? null : java.sql.Date.valueOf(joinedOn), null, jiraUsername(input), Tenant.id());
     participation.initialize(newId,joinedOn);
     audit("member", newId, "created", map("name", name));
     return map("id", newId, "name", name, "active", 1);
@@ -529,7 +554,7 @@ public class WorkspaceService {
   }
   @Transactional
   public Map<String, Object> updateMember(String memberId, Map<String, Object> input) {
-    if (jdbc.queryForObject("SELECT COUNT(*) FROM member WHERE id=?", Integer.class, memberId) == 0) return null;
+    if (!ownsMember(memberId)) return null;
     String name = text(input, "name");
     String title = text(input, "title");
     String role = text(input, "role");
@@ -537,9 +562,9 @@ public class WorkspaceService {
     String joinedOn = text(input, "joinedOn");
     if (name.isBlank() || name.length() > 150 || title.length() > 160 || role.length() > 40 || teamRole.length() > 40)
       throw new IllegalArgumentException("Üye bilgilerini ve alan uzunluklarını kontrol edin.");
-    String original=jdbc.queryForObject("SELECT joined_on FROM member WHERE id=?",String.class,memberId);
+    String original=jdbc.queryForObject("SELECT joined_on FROM member WHERE id=? AND tenant_id=?",String.class,memberId,Tenant.id());
     if(!Objects.equals(original,joinedOn.isBlank()?null:joinedOn))throw new IllegalArgumentException("Katılım tarihini Katılım geçmişi penceresinden düzenleyin.");
-    jdbc.update("UPDATE member SET name=?,title=?,role=?,team_role=?,engagement=?,jira_username=? WHERE id=?",name,title,role,teamRole,engagement(input),jiraUsername(input),memberId);
+    jdbc.update("UPDATE member SET name=?,title=?,role=?,team_role=?,engagement=?,jira_username=? WHERE id=? AND tenant_id=?",name,title,role,teamRole,engagement(input),jiraUsername(input),memberId,Tenant.id());
     audit("member", memberId, "updated", map("name", name));
     // A renamed Jira user means every open task of this person has the wrong owner in Jira.
     jiraTasks.memberChanged(memberId);
@@ -547,6 +572,7 @@ public class WorkspaceService {
   }
   @Transactional
   public Map<String, Object> setMemberActive(String memberId, Map<String, Object> input) {
+    if(!ownsMember(memberId))return null;
     var current=participation.read(memberId);if(current==null)return null;
     boolean active=Boolean.TRUE.equals(input.get("active"));
     var rows=new ArrayList<>(participation.periods(memberId));var last=rows.getLast();
@@ -558,7 +584,7 @@ public class WorkspaceService {
   }
   @Transactional
   public Map<String, Object> replaceAssignments(String taskId, Map<String, Object> input) {
-    List<Map<String, Object>> tasks = jdbc.queryForList("SELECT t.sprint_id,s.status FROM sprint_task t JOIN sprint s ON s.id=t.sprint_id WHERE t.id=? FOR UPDATE", taskId);
+    List<Map<String, Object>> tasks = jdbc.queryForList("SELECT t.sprint_id,s.status FROM sprint_task t JOIN sprint s ON s.id=t.sprint_id WHERE t.id=? AND s.tenant_id=? FOR UPDATE", taskId, Tenant.id());
     if (tasks.isEmpty()) return null;
     if (!List.of("active", "planned").contains(tasks.getFirst().get("STATUS")))
       throw new IllegalArgumentException("Tamamlanan sprintin atamaları değiştirilemez.");
@@ -573,13 +599,14 @@ public class WorkspaceService {
       if (!(entry instanceof Map<?, ?> item)) throw new IllegalArgumentException("Atama kaydı geçersiz.");
       String memberId = String.valueOf(item.get("memberId"));
       if (!seen.add(memberId)) throw new IllegalArgumentException("Aynı kişi iki kez atanamaz.");
+      if (!ownsMember(memberId)) throw new IllegalArgumentException("Aktif üye veya mevcut tarihsel atama bulunamadı.");
       if (!participation.at(memberId,LocalDate.now(java.time.ZoneId.of("Europe/Istanbul"))) && jdbc.queryForObject("SELECT COUNT(*) FROM assignment WHERE member_id=? AND task_id=?",Integer.class,memberId,taskId)==0)
         throw new IllegalArgumentException("Aktif üye veya mevcut tarihsel atama bulunamadı.");
       double hours = number(map("estimatedHours", item.get("estimatedHours")), "estimatedHours");
       if (hours < 0 || hours > 1000) throw new IllegalArgumentException("Atama saati 0–1000 arasında olmalı.");
       boolean supportOnly = Boolean.TRUE.equals(item.get("supportOnly"));
       if (supportOnly && hours != 0) throw new IllegalArgumentException("X destek atamasında saat 0 olmalı.");
-      normalized.add(map("memberId", memberId, "memberName",jdbc.queryForObject("SELECT name FROM member WHERE id=?",String.class,memberId),"estimatedHours", hours, "supportOnly", supportOnly));
+      normalized.add(map("memberId", memberId, "memberName",jdbc.queryForObject("SELECT name FROM member WHERE id=? AND tenant_id=?",String.class,memberId,Tenant.id()),"estimatedHours", hours, "supportOnly", supportOnly));
     }
     jdbc.update("DELETE FROM assignment WHERE task_id=?", taskId);
     for (Map<String, Object> item : normalized)
@@ -589,19 +616,19 @@ public class WorkspaceService {
       double totalHours = normalized.stream().mapToDouble(row -> ((Number) row.get("estimatedHours")).doubleValue()).sum();
       jdbc.update("UPDATE sprint_task SET estimated_hours=?,remaining_hours=CASE WHEN status='done' THEN 0 ELSE ? END WHERE id=?",
           totalHours, totalHours, taskId);
-      jdbc.update("UPDATE backlog_item SET estimated_hours=? WHERE id=(SELECT backlog_id FROM sprint_task WHERE id=?)", totalHours, taskId);
+      jdbc.update("UPDATE backlog_item SET estimated_hours=? WHERE id=(SELECT backlog_id FROM sprint_task WHERE id=?) AND tenant_id=?", totalHours, taskId, Tenant.id());
     }
     audit("task", taskId, "assignments-replaced", map("previousAssignments",previousAssignments,"assignments", normalized));
     jiraTasks.request(taskId);
     return map("taskId", taskId, "assignments", normalized);
   }
   public List<Map<String, Object>> leaves() {
-    return jdbc.query("SELECT l.*,m.name member_name,s.name sprint_name FROM leave_record l JOIN member m ON m.id=l.member_id LEFT JOIN sprint s ON s.id=l.sprint_id ORDER BY s.\"NUMBER\" DESC,m.name",
+    return jdbc.query("SELECT l.*,m.name member_name,s.name sprint_name FROM leave_record l JOIN member m ON m.id=l.member_id LEFT JOIN sprint s ON s.id=l.sprint_id WHERE m.tenant_id=? ORDER BY s.\"NUMBER\" DESC,m.name",
         (rs, row) -> map("id", rs.getString("id"), "memberId", rs.getString("member_id"), "memberName", rs.getString("member_name"), "sprintName", rs.getString("sprint_name"),
           "days", rs.getDouble("days"), "precision", rs.getString("precision_label"), "status", rs.getString("status"), "sprintId", rs.getString("sprint_id"),
           "leaveType", rs.getString("leave_type"), "entitlementEffect", "OVERTIME".equals(rs.getString("leave_type")) ? rs.getString("overtime_accounting") : "UNSPECIFIED".equals(rs.getString("leave_type")) ? "UNSPECIFIED" : "NONE",
           "overtimeHours",rs.getDouble("overtime_hours"),"overtimeAccounting",rs.getString("overtime_accounting"),
-          "start", date(rs, "start_on"), "end", date(rs, "end_on")));
+          "start", date(rs, "start_on"), "end", date(rs, "end_on")), Tenant.id());
   }
   @Transactional
   public Map<String, Object> createLeave(Map<String, Object> input) {
@@ -613,25 +640,32 @@ public class WorkspaceService {
   @Transactional(readOnly=true,isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
   public List<Map<String,Object>> overtimeBalances(){return new LeaveLedgerService(jdbc,mapper).balances();}
   public List<Map<String, Object>> calendar() {
-    return jdbc.query("SELECT n.*,m.name member_name FROM non_working_day n LEFT JOIN member m ON m.id=n.member_id ORDER BY n.day_date DESC,n.title",
+    return jdbc.query("SELECT n.*,m.name member_name FROM non_working_day n LEFT JOIN member m ON m.id=n.member_id WHERE (n.tenant_id IS NULL OR n.tenant_id=?) ORDER BY n.day_date DESC,n.title",
         (rs, row) -> map("id", rs.getString("id"), "date", date(rs, "day_date"), "title", rs.getString("title"),
-            "memberId", rs.getString("member_id"), "memberName", rs.getString("member_name")));
+            "memberId", rs.getString("member_id"), "memberName", rs.getString("member_name"),
+            "official", rs.getObject("tenant_id") == null), Tenant.id());
   }
   @Transactional
   public Map<String, Object> createNonWorkingDay(Map<String, Object> input) {
     String date = text(input, "date");
     String title = text(input, "title");
     String memberId = text(input, "memberId");
+    boolean official = Boolean.TRUE.equals(input.get("official"));
     if (date.isBlank() || title.isBlank() || title.length() > 180) throw new IllegalArgumentException("Tarih ve açıklama gerekli.");
-    if (!memberId.isBlank() && jdbc.queryForObject("SELECT COUNT(*) FROM member WHERE id=?", Integer.class, memberId) == 0)
+    if (official && (!memberId.isBlank() || !Viewer.superAdmin()))
+      throw new IllegalArgumentException("Resmi tatiller yalnız süper yönetici tarafından değiştirilebilir.");
+    if (!memberId.isBlank() && !ownsMember(memberId))
       throw new IllegalArgumentException("Üye bulunamadı.");
     String newId = id("dayoff");
-    jdbc.update("INSERT INTO non_working_day VALUES (?,?,?,?)", newId, java.sql.Date.valueOf(date), title, memberId.isBlank() ? null : memberId);
-    audit("calendar", newId, "created", map("date", date, "memberId", memberId));
+    // Without the official flag the day off belongs to this team only; official holidays (NULL team) are shared.
+    jdbc.update("INSERT INTO non_working_day(id,day_date,title,member_id,tenant_id) VALUES (?,?,?,?,?)", newId, java.sql.Date.valueOf(date), title,
+        memberId.isBlank() ? null : memberId, official ? null : Tenant.id());
+    audit("calendar", newId, "created", map("date", date, "memberId", memberId, "official", official));
     return map("id", newId, "date", date, "title", title);
   }
   @SuppressWarnings("unchecked")
   public List<Map<String, Object>> capacity(String sprintId) {
+    if(!ownsSprint(sprintId))return null;
     var frozen=closures.read(sprintId);
     if(frozen!=null)return (List<Map<String,Object>>)frozen.get("capacity");
     Map<String, Object> sprint = sprint(sprintId);
@@ -673,7 +707,7 @@ public class WorkspaceService {
       }
       double leaveDays = undatedLeaveDays + datedLeaveFraction.values().stream().mapToDouble(Double::doubleValue).sum();
       double overtimeHours = RequestMemo.active()
-          ? RequestMemo.<Map<String, Double>>get("ot:all", () -> { var sums = new HashMap<String, Double>(); jdbc.query("SELECT sprint_id,member_id,SUM(planned_hours) FROM overtime_entry WHERE include_in_capacity=true GROUP BY sprint_id,member_id", rs -> { sums.put(rs.getString(1) + "|" + rs.getString(2), rs.getDouble(3)); }); return sums; }).getOrDefault(sprintId + "|" + memberId, 0d)
+          ? RequestMemo.<Map<String, Double>>get("ot:all:" + Tenant.id(), () -> { var sums = new HashMap<String, Double>(); jdbc.query("SELECT o.sprint_id,o.member_id,SUM(o.planned_hours) FROM overtime_entry o JOIN sprint s ON s.id=o.sprint_id WHERE s.tenant_id=? AND o.include_in_capacity=true GROUP BY o.sprint_id,o.member_id", rs -> { sums.put(rs.getString(1) + "|" + rs.getString(2), rs.getDouble(3)); }, Tenant.id()); return sums; }).getOrDefault(sprintId + "|" + memberId, 0d)
           : jdbc.queryForObject("SELECT COALESCE(SUM(planned_hours),0) FROM overtime_entry WHERE sprint_id=? AND member_id=? AND include_in_capacity=true", Double.class, sprintId, memberId);
       double nominalDays = Math.max(0, weekdays.size() - offDays.size());
       double allocatedDays = allocations.containsKey(memberId) ? Math.min(nominalDays, allocations.get(memberId))
@@ -690,9 +724,9 @@ public class WorkspaceService {
   }
   @Transactional
   public Map<String, Object> setSprintMemberAllocation(String sprintId, String memberId, Map<String, Object> input) {
-    if(jdbc.queryForList("SELECT id FROM sprint WHERE id=? FOR UPDATE",sprintId).isEmpty())return null;
+    if(lockSprint(sprintId).isEmpty())return null;
     Map<String, Object> sprint = sprint(sprintId);
-    if (sprint == null || jdbc.queryForObject("SELECT COUNT(*) FROM member WHERE id=?", Integer.class, memberId) == 0) return null;
+    if (sprint == null || !ownsMember(memberId)) return null;
     if (!List.of("active", "planned").contains(sprint.get("status")))
       throw new IllegalArgumentException("Tamamlanan sprintin kapasitesi değiştirilemez.");
     double days = number(input, "allocatedDays");
@@ -704,26 +738,26 @@ public class WorkspaceService {
     return capacity(sprintId).stream().filter(row -> memberId.equals(row.get("memberId"))).findFirst().orElse(null);
   }
   public List<Map<String, Object>> overtime() {
-    return jdbc.query("SELECT o.*,m.name member_name,s.name sprint_name,s.\"NUMBER\" sprint_number FROM overtime_snapshot o JOIN member m ON m.id=o.member_id JOIN sprint s ON s.id=o.sprint_id ORDER BY s.\"NUMBER\" DESC,m.name",
+    return jdbc.query("SELECT o.*,m.name member_name,s.name sprint_name,s.\"NUMBER\" sprint_number FROM overtime_snapshot o JOIN member m ON m.id=o.member_id     JOIN sprint s ON s.id=o.sprint_id WHERE s.tenant_id=? ORDER BY s.\"NUMBER\" DESC,m.name",
         (rs, row) -> map("id", rs.getString("id"), "memberId", rs.getString("member_id"), "memberName", rs.getString("member_name"), "sprintName", rs.getString("sprint_name"),
           "sprintNumber", rs.getInt("sprint_number"), "earnedHours", rs.getDouble("earned_hours"),
-          "usedCumulativeHours", rs.getDouble("used_cumulative_hours"), "balanceHours", rs.getDouble("balance_hours")));
+              "usedCumulativeHours", rs.getDouble("used_cumulative_hours"), "balanceHours", rs.getDouble("balance_hours")), Tenant.id());
   }
   public List<Map<String, Object>> overtimeEntries() {
-    return jdbc.query("SELECT o.*,m.name member_name,s.name sprint_name,l.plan_id,(SELECT COALESCE(SUM(a.earned_hours),0) FROM overtime_plan_link x JOIN overtime_entry a ON a.id=x.entry_id WHERE x.plan_id=o.id) plan_actual_hours FROM overtime_entry o JOIN member m ON m.id=o.member_id JOIN sprint s ON s.id=o.sprint_id LEFT JOIN overtime_plan_link l ON l.entry_id=o.id ORDER BY o.created_at DESC",
+    return jdbc.query("SELECT o.*,m.name member_name,s.name sprint_name,l.plan_id,(SELECT COALESCE(SUM(a.earned_hours),0) FROM overtime_plan_link x JOIN overtime_entry a ON a.id=x.entry_id WHERE x.plan_id=o.id) plan_actual_hours FROM overtime_entry o JOIN member m ON m.id=o.member_id JOIN sprint s ON s.id=o.sprint_id LEFT JOIN overtime_plan_link l ON l.entry_id=o.id WHERE s.tenant_id=? ORDER BY o.created_at DESC",
         (rs, row) -> map("id", rs.getString("id"), "memberId", rs.getString("member_id"), "memberName", rs.getString("member_name"),
             "sprintId", rs.getString("sprint_id"), "sprintName", rs.getString("sprint_name"), "earnedHours", rs.getDouble("earned_hours"),
             "usedHours", rs.getDouble("used_hours"), "plannedHours", rs.getDouble("planned_hours"), "planId",rs.getString("plan_id"),"planClassification",rs.getString("plan_classification"),"planActualHours",rs.getDouble("plan_actual_hours"),
-            "includeInCapacity", rs.getBoolean("include_in_capacity"), "note", rs.getString("note"), "taskId",rs.getString("task_id"),"taskTitle",rs.getString("task_title"),"roadmapId",rs.getString("roadmap_id"),"roadmapTitle",rs.getString("roadmap_title")));
+            "includeInCapacity", rs.getBoolean("include_in_capacity"), "note", rs.getString("note"), "taskId",rs.getString("task_id"),"taskTitle",rs.getString("task_title"),            "roadmapId",rs.getString("roadmap_id"),"roadmapTitle",rs.getString("roadmap_title")), Tenant.id());
   }
   @Transactional
   public Map<String, Object> createOvertimeEntry(Map<String, Object> input) {
     String memberId = text(input, "memberId");
     String sprintId = text(input, "sprintId");
-    if (jdbc.queryForObject("SELECT COUNT(*) FROM member WHERE id=?", Integer.class, memberId) == 0)
+    if (!ownsMember(memberId))
       throw new IllegalArgumentException("Üye bulunamadı.");
     if (sprint(sprintId) == null) throw new IllegalArgumentException("Sprint bulunamadı.");
-    jdbc.queryForList("SELECT id FROM sprint WHERE id=? FOR UPDATE",sprintId);
+    lockSprint(sprintId);
     double earned = number(input, "earnedHours");
     double used = number(input, "usedHours");
     double planned = number(input, "plannedHours");
@@ -731,7 +765,7 @@ public class WorkspaceService {
       throw new IllegalArgumentException("Mesai saatleri 0–500 arasında olmalı.");
     if(used!=0)throw new IllegalArgumentException("Mesai kullanımı İzinler sayfasından mesai hakedişi türüyle girilmeli; ikinci kez kullanım girmeyin.");
     if(earned==0 && planned==0)throw new IllegalArgumentException("Hak edilen veya planlanan mesai saati girin.");
-    jdbc.queryForList("SELECT id FROM member WHERE id=? FOR UPDATE",memberId);
+    jdbc.queryForList("SELECT id FROM member WHERE id=? AND tenant_id=? FOR UPDATE",memberId,Tenant.id());
     if(Boolean.TRUE.equals(input.get("includeInCapacity")) && closures.read(sprintId)!=null)throw new IllegalArgumentException("Kapanış özeti sabitlenmiş sprintin kapasitesine mesai eklenemez.");
     String note = text(input, "note");
     if (note.length() > 500) throw new IllegalArgumentException("Mesai notu en fazla 500 karakter olmalı.");
@@ -747,9 +781,9 @@ public class WorkspaceService {
   }
   @Transactional
   public Map<String,Object> changeOvertimePlan(String id,Map<String,Object> input,boolean remove){
-    var existing=jdbc.queryForList("SELECT sprint_id FROM overtime_entry WHERE id=?",id);if(existing.isEmpty())return null;
+    var existing=jdbc.queryForList("SELECT o.sprint_id FROM overtime_entry o JOIN sprint s ON s.id=o.sprint_id WHERE o.id=? AND s.tenant_id=?",id,Tenant.id());if(existing.isEmpty())return null;
     String sprint=existing.getFirst().get("SPRINT_ID").toString();
-    var period=jdbc.queryForMap("SELECT status FROM sprint WHERE id=? FOR UPDATE",sprint);
+    var period=jdbc.queryForMap("SELECT status FROM sprint WHERE id=? AND tenant_id=? FOR UPDATE",sprint,Tenant.id());
     if("completed".equals(period.get("STATUS"))||closures.read(sprint)!=null)throw new IllegalArgumentException("Kapalı sprintin mesai planı değiştirilemez.");
     var rows=jdbc.queryForList("SELECT * FROM overtime_entry WHERE id=? FOR UPDATE",id);if(rows.isEmpty())return null;
     var old=rows.getFirst();double previous=((Number)old.get("PLANNED_HOURS")).doubleValue();
@@ -831,8 +865,8 @@ public class WorkspaceService {
     }return result;
   }
   @Transactional public Map<String,Object> linkDefectReserve(String taskId,Map<String,Object> input){
-    var ids=jdbc.queryForList("SELECT sprint_id FROM sprint_task WHERE id=?",String.class,taskId);if(ids.isEmpty())return null;
-    String sprintId=ids.getFirst();jdbc.queryForList("SELECT id FROM sprint WHERE id=? FOR UPDATE",sprintId);
+    var ids=taskSprint(taskId);if(ids.isEmpty())return null;
+    String sprintId=ids.getFirst();lockSprint(sprintId);
     if(closures.read(sprintId)!=null||!List.of("active","planned").contains(sprint(sprintId).get("status")))throw new IllegalArgumentException("Yalnız açık sprintte rezerv bağlantısı değiştirilebilir.");
     DefectReserve.set(jdbc,taskId,text(input,"reserveTaskId"));
     jiraOutbox.reserveScopeChanged(taskId);
@@ -844,11 +878,11 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
         "sprints", sprints().stream().map(row -> sprint((String) row.get("id"))).toList(), "roadmap", roadmap(), "backlog", backlog(),
         "members", team(), "leaves", leaves(), "overtime", overtime(), "overtimeEntries", overtimeEntries(), "calendar", calendar(),
         "bauTemplates", bauTemplates(),
-        "sprintMemberAllocations", jdbc.query("SELECT sprint_id,member_id,allocated_days FROM sprint_member_allocation",
-            (rs, row) -> map("sprintId", rs.getString("sprint_id"), "memberId", rs.getString("member_id"), "allocatedDays", rs.getDouble("allocated_days"))),
-        "retros", jdbc.query("SELECT sprint_id,worked_well,improve,actions FROM sprint_retro",
+        "sprintMemberAllocations", jdbc.query("SELECT a.sprint_id,a.member_id,a.allocated_days FROM sprint_member_allocation a JOIN sprint s ON s.id=a.sprint_id WHERE s.tenant_id=?",
+            (rs, row) -> map("sprintId", rs.getString("sprint_id"), "memberId", rs.getString("member_id"), "allocatedDays", rs.getDouble("allocated_days")), Tenant.id()),
+        "retros", jdbc.query("SELECT r.sprint_id,r.worked_well,r.improve,r.actions FROM sprint_retro r JOIN sprint s ON s.id=r.sprint_id WHERE s.tenant_id=?",
             (rs, row) -> map("sprintId", rs.getString("sprint_id"), "workedWell", rs.getString("worked_well"),
-                "improve", rs.getString("improve"), "actions", rs.getString("actions"))));
+                "improve", rs.getString("improve"), "actions", rs.getString("actions")), Tenant.id()));
   }
 
   @Transactional
@@ -859,8 +893,8 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
     String date = text(input, "targetDate");
     var identity=roadmapIdentity(input);
     String status=roadmapChoice(input,"status","planned"),priority=roadmapChoice(input,"priority","UNSET");
-    jdbc.update("INSERT INTO roadmap_item(id,title,description,status,target_date,created_at,item_kind,reference_id,priority) VALUES (?,?,?,?,?,?,?,?,?)", newId, title, text(input, "description"), status,
-        date.isBlank() ? null : java.sql.Date.valueOf(date), Timestamp.from(Instant.now()),identity.get("kind"),identity.get("referenceId").isBlank()?null:identity.get("referenceId"),priority);
+    jdbc.update("INSERT INTO roadmap_item(id,title,description,status,target_date,created_at,item_kind,reference_id,priority,tenant_id) VALUES (?,?,?,?,?,?,?,?,?,?)", newId, title, text(input, "description"), status,
+        date.isBlank() ? null : java.sql.Date.valueOf(date), Timestamp.from(Instant.now()),identity.get("kind"),identity.get("referenceId").isBlank()?null:identity.get("referenceId"),priority,Tenant.id());
     audit("roadmap", newId, "created", map("title", title,"status",status,"priority",priority));
     return map("id", newId, "title", title);
   }
@@ -879,15 +913,15 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
   }
   @Transactional
   public Map<String,Object> updateRoadmap(String id,Map<String,Object> input){
-    var current=jdbc.queryForList("SELECT status,priority FROM roadmap_item WHERE id=? FOR UPDATE",id);
+    var current=jdbc.queryForList("SELECT status,priority FROM roadmap_item WHERE id=? AND tenant_id=? FOR UPDATE",id,Tenant.id());
     if(current.isEmpty())return null;
     String title=text(input,"title"),date=text(input,"targetDate");
     if(title.isBlank()||title.length()>180)throw new IllegalArgumentException("Roadmap başlığı 1–180 karakter olmalı.");
     var identity=roadmapIdentity(input);
-    if(!"GENERAL".equals(identity.get("kind")) && jdbc.queryForObject("SELECT COUNT(*) FROM product_setting WHERE setting_key='bau_roadmap_id' AND setting_value=?",Integer.class,id)>0)
+    if(!"GENERAL".equals(identity.get("kind")) && jdbc.queryForObject("SELECT COUNT(*) FROM product_setting WHERE tenant_id=? AND setting_key='bau_roadmap_id' AND setting_value=?",Integer.class,Tenant.id(),id)>0)
       throw new IllegalArgumentException("Otomatik BAU işlerinin bağlı olduğu Roadmap Genel türünde kalmalıdır.");
     String status=roadmapChoice(input,"status",current.getFirst().get("STATUS").toString()),priority=roadmapChoice(input,"priority",current.getFirst().get("PRIORITY").toString());
-    jdbc.update("UPDATE roadmap_item SET title=?,description=?,target_date=?,item_kind=?,reference_id=?,status=?,priority=? WHERE id=?",title,text(input,"description"),date.isBlank()?null:java.sql.Date.valueOf(date),identity.get("kind"),identity.get("referenceId").isBlank()?null:identity.get("referenceId"),status,priority,id);
+    jdbc.update("UPDATE roadmap_item SET title=?,description=?,target_date=?,item_kind=?,reference_id=?,status=?,priority=? WHERE id=? AND tenant_id=?",title,text(input,"description"),date.isBlank()?null:java.sql.Date.valueOf(date),identity.get("kind"),identity.get("referenceId").isBlank()?null:identity.get("referenceId"),status,priority,id,Tenant.id());
     audit("roadmap",id,"updated",map("title",title,"kind",identity.get("kind"),"referenceId",identity.get("referenceId"),"previousStatus",current.getFirst().get("STATUS"),"status",status,"previousPriority",current.getFirst().get("PRIORITY"),"priority",priority));
     return roadmap().stream().filter(row->id.equals(row.get("id"))).findFirst().orElseThrow();
   }
@@ -899,7 +933,7 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
     for(var s:sprints())for(var t:(List<Map<String,Object>>)sprint(s.get("id").toString()).get("items"))tasks.put(t.get("backlogId").toString(),t);
     List<Map<String,Object>> result=new ArrayList<>();var backlog=backlog();
     Map<String,Double> overtime=new HashMap<>();
-    jdbc.query("SELECT roadmap_id,SUM(earned_hours) hours FROM overtime_entry WHERE roadmap_id IS NOT NULL GROUP BY roadmap_id",rs->{overtime.put(rs.getString("roadmap_id"),rs.getDouble("hours"));});
+    jdbc.query("SELECT roadmap_id,SUM(earned_hours) hours FROM overtime_entry WHERE roadmap_id IN (SELECT id FROM roadmap_item WHERE tenant_id=?) GROUP BY roadmap_id",rs->{overtime.put(rs.getString("roadmap_id"),rs.getDouble("hours"));},Tenant.id());
     for(var target:roadmap()){
       int taskCount=0,done=0,undone=0,open=0,pool=0,unassigned=0,support=0;
       double assigned=0,doneHours=0,undoneHours=0,openHours=0,poolHours=0;
@@ -923,7 +957,7 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
     String title = text(input, "title");
     if (title.isBlank() || title.length() > 300) throw new IllegalArgumentException("Backlog başlığı 1–300 karakter olmalı.");
     String roadmapId = text(input, "roadmapId");
-    if (!roadmapId.isBlank() && jdbc.queryForObject("SELECT COUNT(*) FROM roadmap_item WHERE id=?", Integer.class, roadmapId) == 0)
+    if (!roadmapId.isBlank() && jdbc.queryForObject("SELECT COUNT(*) FROM roadmap_item WHERE id=? AND tenant_id=?", Integer.class, roadmapId, Tenant.id()) == 0)
       throw new IllegalArgumentException("Roadmap kaydı bulunamadı.");
     String mode = String.valueOf(settings().get("estimationMode"));
     String size = nullableSize(input);
@@ -934,10 +968,10 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
       throw new IllegalArgumentException("Story Point + efor yönteminde pozitif Story Point girilmelidir.");
     Map<String, String> taxonomy = taxonomy(input);
     String newId = id("backlog");
-    jdbc.update("INSERT INTO backlog_item(id,roadmap_id,title,criteria,work_kind,type,state,estimated_hours,story_points,external_id,repeat_of_id,created_at,size_code,task_category,task_subtype) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", newId, roadmapId.isBlank() ? null : roadmapId,
+    jdbc.update("INSERT INTO backlog_item(id,roadmap_id,title,criteria,work_kind,type,state,estimated_hours,story_points,external_id,repeat_of_id,created_at,size_code,task_category,task_subtype,tenant_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", newId, roadmapId.isBlank() ? null : roadmapId,
         title, text(input, "criteria"), taxonomy.get("workKind"), taxonomy.get("legacyType"),
         "Ready", Math.max(0, number(input, "estimatedHours")), "POINTS_AND_HOURS".equals(mode) ? storyPoints : null, "", null, Timestamp.from(Instant.now()),
-        "SIZE_AND_HOURS".equals(mode) ? size : null, taxonomy.get("category"), taxonomy.get("subtype").isBlank() ? null : taxonomy.get("subtype"));
+        "SIZE_AND_HOURS".equals(mode) ? size : null, taxonomy.get("category"), taxonomy.get("subtype").isBlank() ? null : taxonomy.get("subtype"), Tenant.id());
     planning.save(newId,input);
     saveDefectInput(newId,input,taxonomy.get("category"));
     audit("backlog", newId, "created", map("roadmapId", roadmapId, "estimationMode", mode, "taskCategory", taxonomy.get("category"), "taskSubtype", taxonomy.get("subtype")));
@@ -945,7 +979,7 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
   }
   @Transactional
   public Map<String, Object> editBacklog(String id, Map<String,Object> input) {
-    var rows=jdbc.queryForList("SELECT * FROM backlog_item WHERE id=? FOR UPDATE",id);
+    var rows=jdbc.queryForList("SELECT * FROM backlog_item WHERE id=? AND tenant_id=? FOR UPDATE",id,Tenant.id());
     if(rows.isEmpty()) return null;
     // Work can still be corrected while its sprint is only planned: nothing has
     // started, so no flow record, blocker or closure depends on these values.
@@ -968,7 +1002,7 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
     String title=text(input,"title"),criteria=text(input,"criteria"),roadmapId=text(input,"roadmapId");
     if(title.isBlank()||title.length()>300) throw new IllegalArgumentException("Backlog başlığı 1–300 karakter olmalı.");
     if(criteria.length()>10000) throw new IllegalArgumentException("Kapsam ve kabul ölçütü en fazla 10.000 karakter olabilir.");
-    if(!roadmapId.isBlank()&&jdbc.queryForObject("SELECT COUNT(*) FROM roadmap_item WHERE id=?",Integer.class,roadmapId)==0) throw new IllegalArgumentException("Roadmap kaydı bulunamadı.");
+    if(!roadmapId.isBlank()&&jdbc.queryForObject("SELECT COUNT(*) FROM roadmap_item WHERE id=? AND tenant_id=?",Integer.class,roadmapId,Tenant.id())==0) throw new IllegalArgumentException("Roadmap kaydı bulunamadı.");
     double hours=number(input,"estimatedHours");
     if(!Double.isFinite(hours)||hours<0)throw new IllegalArgumentException("Efor geçerli ve negatif olmayan bir saat değeri olmalı.");
     String size=nullableSize(input),mode=String.valueOf(settings().get("estimationMode"));
@@ -988,8 +1022,8 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
       if(jdbc.queryForObject("SELECT COUNT(*) FROM defect_reserve_link WHERE task_id=? OR reserve_task_id=?",Integer.class,taskId,taskId)>0)
         throw new IllegalArgumentException("İş tipini değiştirmeden önce rezerv bağlantılarını kaldırın.");
     }
-    jdbc.update("UPDATE backlog_item SET title=?,criteria=?,roadmap_id=?,estimated_hours=?,size_code=?,story_points=?,task_category=?,task_subtype=?,work_kind=?,type=? WHERE id=?",
-        title,criteria,roadmapId.isBlank()?null:roadmapId,hours,size,points,taxonomy.get("category"),subtype,taxonomy.get("workKind"),taxonomy.get("legacyType"),id);
+    jdbc.update("UPDATE backlog_item SET title=?,criteria=?,roadmap_id=?,estimated_hours=?,size_code=?,story_points=?,task_category=?,task_subtype=?,work_kind=?,type=? WHERE id=? AND tenant_id=?",
+        title,criteria,roadmapId.isBlank()?null:roadmapId,hours,size,points,taxonomy.get("category"),subtype,taxonomy.get("workKind"),taxonomy.get("legacyType"),id,Tenant.id());
     if(!linked.isEmpty()){
       String taskId=String.valueOf(linked.getFirst().get("ID"));
       // Mirror the edit so the sprint task never disagrees with the backlog
@@ -997,7 +1031,7 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
       // as addTask sets them, since planned work has not been started.
       jdbc.update("UPDATE sprint_task SET title=?,criteria=?,estimated_hours=?,remaining_hours=CASE WHEN status='done' THEN 0 ELSE ? END,story_points=?,size_code=?,task_category=?,task_subtype=?,work_kind=?,type=? WHERE id=?",
           title,criteria,hours,hours,points,size,taxonomy.get("category"),subtype,taxonomy.get("workKind"),taxonomy.get("legacyType"),taskId);
-      if(points!=null)jdbc.update("UPDATE sprint SET story_points_available=true WHERE id=?",linked.getFirst().get("SPRINT_ID"));
+      if(points!=null)jdbc.update("UPDATE sprint SET story_points_available=true WHERE id=? AND tenant_id=?",linked.getFirst().get("SPRINT_ID"),Tenant.id());
       if(taxonomyChanged)defects.resetVerification(id);
       audit("task",taskId,"edited-from-backlog",map("backlogId",id,"title",title,"estimatedHours",hours,"taskCategory",taxonomy.get("category"),"taskSubtype",subtype));
     }
@@ -1009,9 +1043,9 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
   @Transactional
   public Map<String, Object> linkBacklog(String id, Map<String, Object> input) {
     String roadmapId = text(input, "roadmapId");
-    if (!roadmapId.isBlank() && jdbc.queryForObject("SELECT COUNT(*) FROM roadmap_item WHERE id=?", Integer.class, roadmapId) == 0)
+    if (!roadmapId.isBlank() && jdbc.queryForObject("SELECT COUNT(*) FROM roadmap_item WHERE id=? AND tenant_id=?", Integer.class, roadmapId, Tenant.id()) == 0)
       throw new IllegalArgumentException("Roadmap kaydı bulunamadı.");
-    if (jdbc.update("UPDATE backlog_item SET roadmap_id=? WHERE id=?", roadmapId.isBlank() ? null : roadmapId, id) == 0) return null;
+    if (jdbc.update("UPDATE backlog_item SET roadmap_id=? WHERE id=? AND tenant_id=?", roadmapId.isBlank() ? null : roadmapId, id, Tenant.id()) == 0) return null;
     audit("backlog", id, "roadmap-linked", map("roadmapId", roadmapId));
     return map("id", id, "roadmapId", roadmapId.isBlank() ? null : roadmapId);
   }
@@ -1022,21 +1056,21 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
   @Transactional
   @SuppressWarnings("unchecked")
   public Map<String, Object> repeatBacklog(String id, Map<String, Object> input) {
-    List<Map<String, Object>> rows = jdbc.queryForList("SELECT * FROM backlog_item WHERE id=?", id);
+    List<Map<String, Object>> rows = jdbc.queryForList("SELECT * FROM backlog_item WHERE id=? AND tenant_id=?", id, Tenant.id());
     if (rows.isEmpty()) return null;
     Map<String, Object> row = rows.getFirst();
     String sprintId = text(input, "sprintId");
     if (!sprintId.isBlank()) {
-      var states = jdbc.queryForList("SELECT status FROM sprint WHERE id=? FOR UPDATE", String.class, sprintId);
+      var states = jdbc.queryForList("SELECT status FROM sprint WHERE id=? AND tenant_id=? FOR UPDATE", String.class, sprintId, Tenant.id());
       if (states.isEmpty()) throw new IllegalArgumentException("Sprint bulunamadı.");
       if (!"planned".equals(states.getFirst()))
         throw new IllegalArgumentException("Tekrarlanan iş yalnız henüz başlamamış bir sprinte eklenebilir. Aktif sprint için işi havuza alıp “Aktif sprinte al” adımını kullanın.");
     }
     String nextId = id("backlog");
-    jdbc.update("INSERT INTO backlog_item(id,roadmap_id,title,criteria,work_kind,type,state,estimated_hours,story_points,external_id,repeat_of_id,created_at,size_code,task_category,task_subtype) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", nextId, row.get("ROADMAP_ID"), row.get("TITLE"),
+    jdbc.update("INSERT INTO backlog_item(id,roadmap_id,title,criteria,work_kind,type,state,estimated_hours,story_points,external_id,repeat_of_id,created_at,size_code,task_category,task_subtype,tenant_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", nextId, row.get("ROADMAP_ID"), row.get("TITLE"),
         row.get("CRITERIA"), row.get("WORK_KIND"), row.get("TYPE"), "Ready", row.get("ESTIMATED_HOURS"),
-        row.get("STORY_POINTS"), row.get("EXTERNAL_ID"), id, Timestamp.from(Instant.now()), row.get("SIZE_CODE"), row.get("TASK_CATEGORY"), row.get("TASK_SUBTYPE"));
-    jdbc.update("UPDATE backlog_item SET priority=?,owner_id=? WHERE id=?",row.get("PRIORITY"),row.get("OWNER_ID"),nextId);
+        row.get("STORY_POINTS"), row.get("EXTERNAL_ID"), id, Timestamp.from(Instant.now()), row.get("SIZE_CODE"), row.get("TASK_CATEGORY"), row.get("TASK_SUBTYPE"), Tenant.id());
+    jdbc.update("UPDATE backlog_item SET priority=?,owner_id=? WHERE id=? AND tenant_id=?",row.get("PRIORITY"),row.get("OWNER_ID"),nextId,Tenant.id());
     jdbc.update("INSERT INTO backlog_dependency(backlog_id,depends_on_id) SELECT ?,depends_on_id FROM backlog_dependency WHERE backlog_id=?",nextId,id);
     if("DEFECT".equals(row.get("TASK_CATEGORY")))defects.copy(id,nextId);
     // Unfinished work is the same piece of work in Jira, so the copy inherits the PBI instead of
@@ -1063,11 +1097,11 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
     String end = text(input, "end");
     validateSprintDetails(input);
     // Serialize sprint numbering and first-time BAU target binding within the same transaction.
-    jdbc.queryForObject("SELECT setting_value FROM product_setting WHERE setting_key='estimation_mode' FOR UPDATE",String.class);
-    int number = jdbc.queryForObject("SELECT COALESCE(MAX(\"NUMBER\"),0)+1 FROM sprint", Integer.class);
+    lockSettings();
+    int number = jdbc.queryForObject("SELECT COALESCE(MAX(\"NUMBER\"),0)+1 FROM sprint WHERE tenant_id=?", Integer.class, Tenant.id());
     String newId = id("sprint");
-    jdbc.update("INSERT INTO sprint(id,\"NUMBER\",name,goal,start_date,end_date,status,story_points_available) VALUES (?,?,?,?,?,?,?,?)", newId, number, name, text(input, "goal"),
-        java.sql.Date.valueOf(start), java.sql.Date.valueOf(end), "planned", false);
+    jdbc.update("INSERT INTO sprint(id,\"NUMBER\",name,goal,start_date,end_date,status,story_points_available,tenant_id) VALUES (?,?,?,?,?,?,?,?,?)", newId, number, name, text(input, "goal"),
+        java.sql.Date.valueOf(start), java.sql.Date.valueOf(end), "planned", false, Tenant.id());
     schedules.capture(newId,LocalDate.parse(start));
     memberCapacity.capture(newId,LocalDate.parse(start),schedules.forSprint(newId).hoursPerDay());
     participation.capture(newId,LocalDate.parse(start),LocalDate.parse(end));
@@ -1089,7 +1123,7 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
   }
   @Transactional(isolation=org.springframework.transaction.annotation.Isolation.SERIALIZABLE)
   public Map<String,Object> updateSprint(String id,Map<String,Object> input) {
-    if(jdbc.queryForList("SELECT id FROM sprint WHERE id=? FOR UPDATE",id).isEmpty())return null;
+    if(lockSprint(id).isEmpty())return null;
     var before=sprint(id);
     if(!Set.of("planned","active").contains(before.get("status")) || closures.read(id)!=null)
       throw new IllegalArgumentException("Yalnız planlanan veya aktif sprint düzenlenebilir; kapanış kaydı korunur.");
@@ -1111,7 +1145,7 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
         throw new IllegalArgumentException("Yeni tarih aralığı günlük çalışma notlarını dışarıda bırakıyor.");
       participation.resize(id,LocalDate.parse(before.get("start").toString()),LocalDate.parse(before.get("end").toString()),start,end);
     }
-    jdbc.update("UPDATE sprint SET name=?,goal=?,start_date=?,end_date=? WHERE id=?",text(input,"name"),text(input,"goal"),java.sql.Date.valueOf(start),java.sql.Date.valueOf(end),id);
+    jdbc.update("UPDATE sprint SET name=?,goal=?,start_date=?,end_date=? WHERE id=? AND tenant_id=?",text(input,"name"),text(input,"goal"),java.sql.Date.valueOf(start),java.sql.Date.valueOf(end),id,Tenant.id());
     // Keep task identity, estimates, assignments and captured work/hour policies intact.
     audit("sprint",id,"details-updated",map("before",map("name",before.get("name"),"goal",before.get("goal"),"start",before.get("start"),"end",before.get("end")),"after",map("name",text(input,"name"),"goal",text(input,"goal"),"start",start.toString(),"end",end.toString())));
     return sprint(id);
@@ -1120,11 +1154,11 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
   /** One-time, additive backfill; the setting marker prevents deleted historical tasks from reappearing on restart. */
   @Transactional
   public int backfillHistoricalBau() {
-    if (jdbc.queryForObject("SELECT COUNT(*) FROM product_setting WHERE setting_key='historical_bau_v2'", Integer.class) > 0) return 0;
+    if (jdbc.queryForObject("SELECT COUNT(*) FROM product_setting WHERE tenant_id=? AND setting_key='historical_bau_v2'", Integer.class, Tenant.id()) > 0) return 0;
     // This legacy member was described as an architect providing X support, not a core-team effort allocation.
-    jdbc.update("UPDATE member SET engagement='SUPPORT' WHERE id='legacy-member-sakir' AND engagement='CORE' AND team_role='ARCHITECT'");
+    jdbc.update("UPDATE member SET engagement='SUPPORT' WHERE id='legacy-member-sakir' AND engagement='CORE' AND team_role='ARCHITECT' AND tenant_id=?", Tenant.id());
     int created = 0;
-    for (Map<String, Object> row : jdbc.queryForList("SELECT id,name,start_date,end_date,status FROM sprint WHERE id LIKE 'legacy-sprint-%' AND \"NUMBER\" BETWEEN 1 AND 14 ORDER BY \"NUMBER\"")) {
+    for (Map<String, Object> row : jdbc.queryForList("SELECT id,name,start_date,end_date,status FROM sprint WHERE tenant_id=? AND id LIKE 'legacy-sprint-%' AND \"NUMBER\" BETWEEN 1 AND 14 ORDER BY \"NUMBER\"", Tenant.id())) {
       String sprintId = (String) row.get("ID");
       created += addDefaultBauTasks(sprintId, (String) row.get("NAME"),
           ((java.sql.Date) row.get("START_DATE")).toLocalDate(), ((java.sql.Date) row.get("END_DATE")).toLocalDate(),
@@ -1132,50 +1166,50 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
     }
     // Sprint 13's PDF explicitly says "All 1" for Meeting and Support, unlike the 2-day default.
     for (String kind : List.of("MEETING", "SUPPORT")) {
-      List<String> taskIds = jdbc.query("SELECT id FROM sprint_task WHERE sprint_id='legacy-sprint-13' AND external_id IN (?,?)",
-          (rs, row) -> rs.getString(1), "BAU-AUTO:" + kind, "BAU-AUTO:bau-" + kind.toLowerCase(java.util.Locale.ROOT));
+      List<String> taskIds = jdbc.query("SELECT id FROM sprint_task WHERE sprint_id='legacy-sprint-13' AND external_id IN (?,?) AND sprint_id IN (SELECT id FROM sprint WHERE tenant_id=?)",
+          (rs, row) -> rs.getString(1), "BAU-AUTO:" + kind, "BAU-AUTO:bau-" + kind.toLowerCase(java.util.Locale.ROOT), Tenant.id());
       for (String taskId : taskIds) {
         jdbc.update("UPDATE assignment SET estimated_hours=8 WHERE task_id=? AND estimated_hours=16", taskId);
         double hours = jdbc.queryForObject("SELECT COALESCE(SUM(estimated_hours),0) FROM assignment WHERE task_id=?", Double.class, taskId);
         jdbc.update("UPDATE sprint_task SET estimated_hours=? WHERE id=?", hours, taskId);
-        jdbc.update("UPDATE backlog_item SET estimated_hours=? WHERE id=(SELECT backlog_id FROM sprint_task WHERE id=?)", hours, taskId);
+        jdbc.update("UPDATE backlog_item SET estimated_hours=? WHERE id=(SELECT backlog_id FROM sprint_task WHERE id=?) AND tenant_id=?", hours, taskId, Tenant.id());
       }
     }
-    jdbc.update("INSERT INTO product_setting(setting_key,setting_value) VALUES ('historical_bau_v2','applied')");
+    jdbc.update("INSERT INTO product_setting(tenant_id,setting_key,setting_value) VALUES (?,'historical_bau_v2','applied')", Tenant.id());
     audit("workspace", "historical-bau-v2", "bau-backfilled", map("tasksCreated", created));
     return created;
   }
 
   /** Called only for new sprints, while createSprint holds the settings row lock. */
   private String defaultBauRoadmap() {
-    var binding=jdbc.queryForList("SELECT setting_value FROM product_setting WHERE setting_key='bau_roadmap_id'",String.class);
+    var binding=jdbc.queryForList("SELECT setting_value FROM product_setting WHERE tenant_id=? AND setting_key='bau_roadmap_id'",String.class,Tenant.id());
     if(!binding.isEmpty()){
       String target=binding.getFirst();
-      if(jdbc.queryForObject("SELECT COUNT(*) FROM roadmap_item WHERE id=? AND item_kind='GENERAL'",Integer.class,target)!=1)
+      if(jdbc.queryForObject("SELECT COUNT(*) FROM roadmap_item WHERE id=? AND tenant_id=? AND item_kind='GENERAL'",Integer.class,target,Tenant.id())!=1)
         throw new IllegalArgumentException("Otomatik BAU Roadmap bağlantısı geçersiz. Genel türündeki BAU hedefini veya yedeği kontrol edin.");
       return target;
     }
-    var candidates=jdbc.queryForList("SELECT id FROM roadmap_item WHERE item_kind='GENERAL' AND UPPER(TRIM(title))='BAU' ORDER BY id",String.class);
+    var candidates=jdbc.queryForList("SELECT id FROM roadmap_item WHERE tenant_id=? AND item_kind='GENERAL' AND UPPER(TRIM(title))='BAU' ORDER BY id",String.class,Tenant.id());
     if(candidates.size()>1)throw new IllegalArgumentException("Birden fazla BAU adlı Genel Roadmap var. Otomatik bağlantı için yalnız birini BAU adıyla bırakın.");
     String target=candidates.isEmpty()?createRoadmap(map("title","BAU","kind","GENERAL","description","Proje ve feature set kapsamından ayrı ekip operasyonları: Support, Meeting, Training ve Leave.")).get("id").toString():candidates.getFirst();
-    jdbc.update("INSERT INTO product_setting(setting_key,setting_value) VALUES ('bau_roadmap_id',?)",target);
+    jdbc.update("INSERT INTO product_setting(tenant_id,setting_key,setting_value) VALUES (?,'bau_roadmap_id',?)",Tenant.id(),target);
     audit("roadmap",target,"bau-default-linked",map("source","new-sprint"));
     return target;
   }
 
   private int addDefaultBauTasks(String sprintId, String sprintName, LocalDate start, LocalDate end, boolean completed, boolean autoLink) {
     List<String> members = jdbc.query("""
-        SELECT id FROM member WHERE engagement='CORE' AND team_role<>'ARCHITECT'
+        SELECT id FROM member WHERE tenant_id=? AND engagement='CORE' AND team_role<>'ARCHITECT'
           AND (?='Y' OR active=true) AND (joined_on IS NULL OR joined_on<=?) AND (left_on IS NULL OR left_on>=?)
         ORDER BY id
-        """, (rs, row) -> rs.getString("id"), completed ? "Y" : "N", java.sql.Date.valueOf(end), java.sql.Date.valueOf(start));
+        """, (rs, row) -> rs.getString("id"), Tenant.id(), completed ? "Y" : "N", java.sql.Date.valueOf(end), java.sql.Date.valueOf(start));
     if(autoLink) members=legacyTeam().stream().filter(m->"CORE".equalsIgnoreCase(m.get("engagement").toString())&&!"ARCHITECT".equals(m.get("teamRole"))&&!participation.days(sprintId,m.get("id").toString(),start,end,m).isEmpty()).map(m->m.get("id").toString()).toList();
     int created = 0;
     String bauRoadmapId = null;
     for (Map<String, Object> template : bauTemplates()) {
       if (!Boolean.TRUE.equals(template.get("active"))) continue;
       String templateId = (String) template.get("id");
-      if("bau-defect-support".equals(templateId)&&!autoLink)continue;
+      if("DEFECT_SUPPORT".equals(template.get("workKind"))&&!autoLink)continue;
       String kind = (String) template.get("workKind");
       String mode = (String) template.get("mode");
       String title = sprintName + " · " + template.get("title");
@@ -1193,9 +1227,9 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
       double days = ((Number) template.get("daysPerMember")).doubleValue();
       double hours = "CORE".equals(mode) ? members.stream().mapToDouble(m->days*memberCapacity.forSprint(sprintId,m,schedules.forSprint(sprintId).hoursPerDay()).hoursPerDay()).sum() : 0;
       String bauSubtype = List.of("SUPPORT", "MEETING", "TRAINING", "LEAVE", "DEFECT_SUPPORT").contains(kind) ? kind : "OTHER_BAU";
-      jdbc.update("INSERT INTO backlog_item(id,roadmap_id,title,criteria,work_kind,type,state,estimated_hours,story_points,external_id,repeat_of_id,created_at,size_code,task_category,task_subtype) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      jdbc.update("INSERT INTO backlog_item(id,roadmap_id,title,criteria,work_kind,type,state,estimated_hours,story_points,external_id,repeat_of_id,created_at,size_code,task_category,task_subtype,tenant_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
           backlogId, bauRoadmapId, title, note, kind, "BAU", completed ? "Done" : "IN_SPRINT", hours, null,
-          marker, null, Timestamp.from(Instant.now()), "SMALL", "BAU", bauSubtype);
+          marker, null, Timestamp.from(Instant.now()), "SMALL", "BAU", bauSubtype, Tenant.id());
       jdbc.update("INSERT INTO sprint_task(id,sprint_id,backlog_id,title,criteria,type,work_kind,status,estimated_hours,remaining_hours,story_points,external_id,status_note,size_code,task_category,task_subtype) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
           taskId, sprintId, backlogId, title, note, "BAU", kind, completed ? "done" : "todo", hours,
           completed ? 0 : hours, null, marker, completed ? note : "", "SMALL", "BAU", bauSubtype);
@@ -1210,23 +1244,23 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
               taskId + "-" + memberId, taskId, memberId, 8.0);
         double trainingHours = members.size() * 8.0;
         jdbc.update("UPDATE sprint_task SET estimated_hours=? WHERE id=?", trainingHours, taskId);
-        jdbc.update("UPDATE backlog_item SET estimated_hours=? WHERE id=?", trainingHours, backlogId);
+        jdbc.update("UPDATE backlog_item SET estimated_hours=? WHERE id=? AND tenant_id=?", trainingHours, backlogId, Tenant.id());
       }
       if ("TRAINING".equals(kind) && "legacy-sprint-14".equals(sprintId))
-        jdbc.update("INSERT INTO assignment(id,task_id,member_id,estimated_hours,support_only) SELECT ?,?,?,0,true FROM member WHERE id=?",
-            taskId + "-legacy-member-yasin", taskId, "legacy-member-yasin", "legacy-member-yasin");
+        jdbc.update("INSERT INTO assignment(id,task_id,member_id,estimated_hours,support_only) SELECT ?,?,?,0,true FROM member WHERE id=? AND tenant_id=?",
+            taskId + "-legacy-member-yasin", taskId, "legacy-member-yasin", "legacy-member-yasin", Tenant.id());
       created++;
     }
     return created;
   }
   @Transactional
   public Map<String, Object> startSprint(String id) {
-    if(jdbc.queryForList("SELECT id FROM sprint WHERE id=? FOR UPDATE",id).isEmpty())return null;
+    if(lockSprint(id).isEmpty())return null;
     Map<String, Object> row = sprint(id);
     if (row == null) return null;
     if (!"planned".equals(row.get("status"))) throw new IllegalArgumentException("Yalnız planlanan sprint başlatılabilir.");
     if (sprints().stream().anyMatch(item -> "active".equals(item.get("status")))) throw new IllegalArgumentException("Önce aktif sprinti tamamlayın.");
-    jdbc.update("UPDATE sprint SET status='active' WHERE id=?", id);
+    jdbc.update("UPDATE sprint SET status='active' WHERE id=? AND tenant_id=?", id, Tenant.id());
     jiraOutbox.enqueueSprint(id);
     jiraSprints.request(id);
     // Routine work starts with the sprint, so its Jira records move to In Progress now.
@@ -1237,7 +1271,7 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
   }
   @Transactional
   public Map<String,Object> createSprintTask(String sprintId,Map<String,Object> input){
-    var states=jdbc.queryForList("SELECT status FROM sprint WHERE id=? FOR UPDATE",String.class,sprintId);
+    var states=jdbc.queryForList("SELECT status FROM sprint WHERE id=? AND tenant_id=? FOR UPDATE",String.class,sprintId,Tenant.id());
     if(states.isEmpty())return null;
     if(!List.of("active","planned").contains(states.getFirst()))throw new IllegalArgumentException("Kapanmış sprinte iş eklenemez.");
     if(!Boolean.TRUE.equals(input.get("readinessAcknowledged")))throw new IllegalArgumentException("Yeni işin kapsamını ve atamalarını onaylayın.");
@@ -1251,7 +1285,7 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
   }
   @Transactional
   public Map<String, Object> addTask(String sprintId, Map<String, Object> input) {
-    if(jdbc.queryForList("SELECT id FROM sprint WHERE id=? FOR UPDATE",sprintId).isEmpty())return null;
+    if(lockSprint(sprintId).isEmpty())return null;
     Map<String, Object> sprint = sprint(sprintId);
     if (sprint == null) return null;
     if (!List.of("active", "planned").contains(sprint.get("status"))) throw new IllegalArgumentException("Tamamlanan sprinte iş eklenemez.");
@@ -1260,7 +1294,7 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
     boolean emergency=Boolean.TRUE.equals(input.get("emergency"));
     if(emergency&&!"active".equals(sprint.get("status")))throw new IllegalArgumentException("Acil iş yalnız aktif sprinte eklenebilir.");
     String backlogId = text(input, "backlogId");
-    List<Map<String, Object>> rows = jdbc.queryForList("SELECT * FROM backlog_item WHERE id=? FOR UPDATE", backlogId);
+    List<Map<String, Object>> rows = jdbc.queryForList("SELECT * FROM backlog_item WHERE id=? AND tenant_id=? FOR UPDATE", backlogId, Tenant.id());
     if (rows.isEmpty()) throw new IllegalArgumentException("Backlog işi bulunamadı.");
     if (jdbc.queryForObject("SELECT COUNT(*) FROM sprint_task WHERE backlog_id=?", Integer.class, backlogId) > 0)
       throw new IllegalArgumentException("Bu backlog işi zaten bir sprint görevine bağlı.");
@@ -1273,17 +1307,17 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
     // Readiness is judged on what the operator saw, then the corrections they
     // typed in the same dialog are written, so the sprint task copies the
     // numbers they actually intended.
-    if(applyAddOverrides(backlogId,input,row))row=jdbc.queryForList("SELECT * FROM backlog_item WHERE id=?",backlogId).getFirst();
+    if(applyAddOverrides(backlogId,input,row))row=jdbc.queryForList("SELECT * FROM backlog_item WHERE id=? AND tenant_id=?",backlogId,Tenant.id()).getFirst();
     String newId = id("task");
     if("active".equals(sprint.get("status")))flow.begin(sprintId,(List<Map<String,Object>>)sprint.get("items"),false);
     jdbc.update("INSERT INTO sprint_task(id,sprint_id,backlog_id,title,criteria,type,work_kind,status,estimated_hours,remaining_hours,story_points,external_id,size_code,task_category,task_subtype) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", newId, sprintId, backlogId, row.get("TITLE"),
         row.get("CRITERIA"), row.get("TYPE"), row.get("WORK_KIND"), "todo", row.get("ESTIMATED_HOURS"),
         row.get("ESTIMATED_HOURS"), row.get("STORY_POINTS"), row.get("EXTERNAL_ID"), row.get("SIZE_CODE"), row.get("TASK_CATEGORY"), row.get("TASK_SUBTYPE"));
-    jdbc.update("UPDATE backlog_item SET state='IN_SPRINT' WHERE id=?", backlogId);
+    jdbc.update("UPDATE backlog_item SET state='IN_SPRINT' WHERE id=? AND tenant_id=?", backlogId, Tenant.id());
     // The reserve link decides whether a PBI is opened at all, so it is written before the queue claim.
     if(!text(input,"reserveTaskId").isBlank())DefectReserve.set(jdbc,newId,text(input,"reserveTaskId"));
     jiraOutbox.enqueueBacklog(backlogId);
-    if (row.get("STORY_POINTS") != null) jdbc.update("UPDATE sprint SET story_points_available=true WHERE id=?", sprintId);
+    if (row.get("STORY_POINTS") != null) jdbc.update("UPDATE sprint SET story_points_available=true WHERE id=? AND tenant_id=?", sprintId, Tenant.id());
     if(input.containsKey("assignments"))replaceAssignments(newId,input);
     if("active".equals(sprint.get("status"))){
       var current=(List<Map<String,Object>>)sprint(sprintId).get("items");var added=current.stream().filter(t->newId.equals(t.get("id"))).findFirst().orElseThrow();
@@ -1304,16 +1338,16 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
       double hours=number(input,"estimatedHours");
       if(!Double.isFinite(hours)||hours<0||hours>10000)throw new IllegalArgumentException("Geçerli efor girin.");
       if(hours!=(row.get("ESTIMATED_HOURS") instanceof Number n?n.doubleValue():0)){
-        jdbc.update("UPDATE backlog_item SET estimated_hours=? WHERE id=?",hours,backlogId);
+        jdbc.update("UPDATE backlog_item SET estimated_hours=? WHERE id=? AND tenant_id=?",hours,backlogId,Tenant.id());
         audit("backlog",backlogId,"edited",map("estimatedHours",hours,"source","sprint-add"));changed=true;
       }
     }
     if(input.containsKey("roadmapId")){
       String roadmapId=text(input,"roadmapId");
-      if(!roadmapId.isBlank()&&jdbc.queryForObject("SELECT COUNT(*) FROM roadmap_item WHERE id=?",Integer.class,roadmapId)==0)
+      if(!roadmapId.isBlank()&&jdbc.queryForObject("SELECT COUNT(*) FROM roadmap_item WHERE id=? AND tenant_id=?",Integer.class,roadmapId,Tenant.id())==0)
         throw new IllegalArgumentException("Roadmap kaydı bulunamadı.");
       if(!Objects.equals(roadmapId.isBlank()?null:roadmapId,row.get("ROADMAP_ID"))){
-        jdbc.update("UPDATE backlog_item SET roadmap_id=? WHERE id=?",roadmapId.isBlank()?null:roadmapId,backlogId);
+        jdbc.update("UPDATE backlog_item SET roadmap_id=? WHERE id=? AND tenant_id=?",roadmapId.isBlank()?null:roadmapId,backlogId,Tenant.id());
         audit("backlog",backlogId,"roadmap-linked",map("roadmapId",roadmapId,"source","sprint-add"));changed=true;
       }
     }
@@ -1321,10 +1355,10 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
   }
   @Transactional
   public Map<String,Object> renameTask(String id,Map<String,Object> input){
-    var ids=jdbc.queryForList("SELECT sprint_id FROM sprint_task WHERE id=?",String.class,id);
+    var ids=taskSprint(id);
     if(ids.isEmpty())return null;
-    jdbc.queryForList("SELECT id FROM sprint WHERE id=? FOR UPDATE",ids.getFirst());
-    var rows=jdbc.queryForList("SELECT t.*,s.status sprint_status FROM sprint_task t JOIN sprint s ON s.id=t.sprint_id WHERE t.id=? FOR UPDATE",id);
+    lockSprint(ids.getFirst());
+    var rows=jdbc.queryForList("SELECT t.*,s.status sprint_status FROM sprint_task t JOIN sprint s ON s.id=t.sprint_id WHERE t.id=? AND s.tenant_id=? FOR UPDATE",id,Tenant.id());
     if(rows.isEmpty())return null;var row=rows.getFirst();
     if(!Set.of("active","planned").contains(row.get("SPRINT_STATUS"))||closures.read(ids.getFirst())!=null)throw new IllegalArgumentException("Tamamlanan sprintin görev adı değiştirilemez.");
     String title=text(input,"title");
@@ -1332,35 +1366,35 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
     if(!Objects.equals(input.get("expectedTitle"),row.get("TITLE")))throw new IllegalArgumentException("Görev adı başka bir işlemde değişti. Sayfayı yenileyip tekrar deneyin.");
     if(title.equals(row.get("TITLE")))return map("id",id,"name",title);
     jdbc.update("UPDATE sprint_task SET title=? WHERE id=?",title,id);
-    jdbc.update("UPDATE backlog_item SET title=? WHERE id=?",title,row.get("BACKLOG_ID"));
+    jdbc.update("UPDATE backlog_item SET title=? WHERE id=? AND tenant_id=?",title,row.get("BACKLOG_ID"),Tenant.id());
     audit("task",id,"title-changed",map("from",row.get("TITLE"),"to",title,"backlogId",row.get("BACKLOG_ID")));
     return map("id",id,"name",title);
   }
   @Transactional
   public Map<String,Object> deleteBacklog(String id,Map<String,Object> input){
-    var rows=jdbc.queryForList("SELECT * FROM backlog_item WHERE id=? FOR UPDATE",id);
+    var rows=jdbc.queryForList("SELECT * FROM backlog_item WHERE id=? AND tenant_id=? FOR UPDATE",id,Tenant.id());
     if(rows.isEmpty())return null;var row=rows.getFirst();
     if(!Boolean.TRUE.equals(input.get("confirmed")))throw new IllegalArgumentException("Silme işlemini onaylayın.");
     if(!Objects.equals(input.get("expectedTitle"),row.get("TITLE")))throw new IllegalArgumentException("İş değişti. Listeyi yenileyip tekrar deneyin.");
     if(!"Ready".equals(row.get("STATE"))||jdbc.queryForObject("SELECT COUNT(*) FROM sprint_task WHERE backlog_id=?",Integer.class,id)>0)throw new IllegalArgumentException("Yalnız backlog havuzundaki işler silinebilir. Sprintteki işi önce backlog'a geri gönderin.");
-    if(jdbc.queryForObject("SELECT COUNT(*) FROM backlog_item WHERE repeat_of_id=?",Integer.class,id)>0)throw new IllegalArgumentException("Bu işin devam/tekrar kayıtları var; geçmiş bağlantısını korumak için silinemez.");
+    if(jdbc.queryForObject("SELECT COUNT(*) FROM backlog_item WHERE repeat_of_id=? AND tenant_id=?",Integer.class,id,Tenant.id())>0)throw new IllegalArgumentException("Bu işin devam/tekrar kayıtları var; geçmiş bağlantısını korumak için silinemez.");
     if(jdbc.queryForObject("SELECT COUNT(*) FROM backlog_dependency WHERE depends_on_id=?",Integer.class,id)>0)throw new IllegalArgumentException("Başka işler bu işe bağımlı. Önce ilgili bağımlılıkları kaldırın.");
     if(jdbc.queryForObject("SELECT COUNT(*) FROM defect_detail WHERE related_id=?",Integer.class,id)>0)throw new IllegalArgumentException("Bu işe bağlı defect kaydı var. Önce ilgili iş bağlantısını kaldırın.");
-    if(jdbc.queryForObject("SELECT COUNT(*) FROM retro_action WHERE backlog_id=?",Integer.class,id)>0)throw new IllegalArgumentException("Bu iş retro aksiyonuna bağlı; aksiyon geçmişini korumak için silinemez.");
+    if(jdbc.queryForObject("SELECT COUNT(*) FROM retro_action WHERE backlog_id=? AND tenant_id=?",Integer.class,id,Tenant.id())>0)throw new IllegalArgumentException("Bu iş retro aksiyonuna bağlı; aksiyon geçmişini korumak için silinemez.");
     var snapshot=backlog().stream().filter(b->id.equals(b.get("id"))).findFirst().orElseThrow();
     audit("backlog",id,"deleted",map("item",snapshot));
     jdbc.update("DELETE FROM backlog_dependency WHERE backlog_id=?",id);
     jdbc.update("DELETE FROM defect_detail WHERE backlog_id=?",id);
     jiraOutbox.forgetBacklog(id);
-    jdbc.update("DELETE FROM backlog_item WHERE id=?",id);
+    jdbc.update("DELETE FROM backlog_item WHERE id=? AND tenant_id=?",id,Tenant.id());
     return map("id",id,"deleted",true);
   }
   @Transactional
   public Map<String, Object> updateTask(String id, Map<String, Object> input) {
-    var sprintIds=jdbc.queryForList("SELECT sprint_id FROM sprint_task WHERE id=?",String.class,id);
+    var sprintIds=taskSprint(id);
     if(sprintIds.isEmpty())return null;
-    jdbc.queryForList("SELECT id FROM sprint WHERE id=? FOR UPDATE",sprintIds.getFirst());
-    List<Map<String, Object>> rows = jdbc.queryForList("SELECT t.*,s.status sprint_status FROM sprint_task t JOIN sprint s ON s.id=t.sprint_id WHERE t.id=? FOR UPDATE", id);
+    lockSprint(sprintIds.getFirst());
+    List<Map<String, Object>> rows = jdbc.queryForList("SELECT t.*,s.status sprint_status FROM sprint_task t JOIN sprint s ON s.id=t.sprint_id WHERE t.id=? AND s.tenant_id=? FOR UPDATE", id, Tenant.id());
     if (rows.isEmpty()) return null;
     Map<String, Object> row = rows.getFirst();
     if (closures.read(row.get("SPRINT_ID").toString())!=null) throw new IllegalArgumentException("Kapanış kaydı sabitlenmiş sprint görevleri değiştirilemez.");
@@ -1374,8 +1408,8 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
       String subtype = taxonomy.get("subtype").isBlank() ? null : taxonomy.get("subtype");
       jdbc.update("UPDATE sprint_task SET task_category=?,task_subtype=?,work_kind=?,type=? WHERE id=?",
           taxonomy.get("category"), subtype, taxonomy.get("workKind"), taxonomy.get("legacyType"), id);
-      jdbc.update("UPDATE backlog_item SET task_category=?,task_subtype=?,work_kind=?,type=? WHERE id=?",
-          taxonomy.get("category"), subtype, taxonomy.get("workKind"), taxonomy.get("legacyType"), row.get("BACKLOG_ID"));
+      jdbc.update("UPDATE backlog_item SET task_category=?,task_subtype=?,work_kind=?,type=? WHERE id=? AND tenant_id=?",
+          taxonomy.get("category"), subtype, taxonomy.get("workKind"), taxonomy.get("legacyType"), row.get("BACKLOG_ID"), Tenant.id());
       audit("task", id, "taxonomy-changed", map("taskCategory", taxonomy.get("category"), "taskSubtype", taxonomy.get("subtype")));
       if (!input.containsKey("status")) return map("id", id, "taskCategory", taxonomy.get("category"), "taskSubtype", subtype);
     }
@@ -1388,7 +1422,7 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
     if(List.of("done","undone").contains(next)&&Boolean.TRUE.equals(flow.blocker(id).get("blocked")))throw new IllegalArgumentException("Önce engeli gerekçesiyle kaldırın; sonra görev sonucunu değiştirin. Sprint kapanışı engelli işi Undone olarak koruyabilir.");
     jdbc.update("UPDATE sprint_task SET status=?,remaining_hours=?,status_note=? WHERE id=?", next,
         "done".equals(next) ? 0 : row.get("REMAINING_HOURS"), note, id);
-    jdbc.update("UPDATE backlog_item SET state=? WHERE id=?", "done".equals(next) ? "Done" : "IN_SPRINT", row.get("BACKLOG_ID"));
+    jdbc.update("UPDATE backlog_item SET state=? WHERE id=? AND tenant_id=?", "done".equals(next) ? "Done" : "IN_SPRINT", row.get("BACKLOG_ID"), Tenant.id());
     audit("task", id, "status-changed", map("from", row.get("STATUS"), "to", next, "note", note));
     jiraTasks.request(id);
     return map("id", id, "status", next);
@@ -1416,14 +1450,14 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
   }
   @Transactional
   public Map<String,Object> configureFlow(String id,Map<String,Object> input){
-    if(jdbc.queryForList("SELECT id FROM sprint WHERE id=? FOR UPDATE",id).isEmpty())return null;
+    if(lockSprint(id).isEmpty())return null;
     var current=sprint(id);if(!"active".equals(current.get("status")))throw new IllegalArgumentException("Akış ayarı yalnız aktif sprintte değiştirilebilir.");
     flow.configure(id,(List<Map<String,Object>>)current.get("items"),input);return sprint(id);
   }
   @Transactional
   public Map<String,Object> removeTask(String id,Map<String,Object> input){
-    var ids=jdbc.queryForList("SELECT sprint_id FROM sprint_task WHERE id=?",String.class,id);if(ids.isEmpty())return null;
-    String sprintId=ids.getFirst();jdbc.queryForList("SELECT id FROM sprint WHERE id=? FOR UPDATE",sprintId);
+    var ids=taskSprint(id);if(ids.isEmpty())return null;
+    String sprintId=ids.getFirst();lockSprint(sprintId);
     if(jdbc.queryForList("SELECT id FROM sprint_task WHERE id=? FOR UPDATE",id).isEmpty())throw new IllegalArgumentException("Görev artık sprintte değil.");
     var current=sprint(sprintId);if(!List.of("active","planned").contains(current.get("status")))throw new IllegalArgumentException("Kapanmış sprintten iş çıkarılamaz.");
     var tasks=(List<Map<String,Object>>)current.get("items");var task=tasks.stream().filter(t->id.equals(t.get("id"))).findFirst().orElseThrow(()->new IllegalArgumentException("Görev artık sprintte değil."));
@@ -1446,7 +1480,7 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
     jdbc.update("DELETE FROM jira_subtask_link WHERE task_id=?",id);
     jdbc.update("DELETE FROM jira_task_sync WHERE task_id=?",id);
     jdbc.update("DELETE FROM sprint_task WHERE id=?",id);
-    jdbc.update("UPDATE backlog_item SET state='Ready' WHERE id=?",task.get("backlogId"));
+    jdbc.update("UPDATE backlog_item SET state='Ready' WHERE id=? AND tenant_id=?",task.get("backlogId"),Tenant.id());
     // The PBI leaves the Jira sprint for the backlog too; its subtasks go with it and stay open.
     jiraSprints.removed(sprintId,String.valueOf(task.get("backlogId")));
     audit("task",id,"removed-from-sprint",map("sprintId",sprintId,"reason",reason,"task",task));
@@ -1454,7 +1488,7 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
   }
   @Transactional(isolation=org.springframework.transaction.annotation.Isolation.SERIALIZABLE)
   public Map<String,Object> completeSprint(String id,Map<String,Object> input) {
-    if(jdbc.queryForList("SELECT id FROM sprint WHERE id=? FOR UPDATE",id).isEmpty())return null;
+    if(lockSprint(id).isEmpty())return null;
     var preview=closurePreview(id);
     if(!Boolean.TRUE.equals(input.get("confirmed"))||!preview.get("fingerprint").equals(input.get("fingerprint")))
       throw new IllegalArgumentException("Kapanış bilgileri değişti veya onay eksik. Önizlemeyi yenileyip tekrar onaylayın.");
@@ -1477,13 +1511,13 @@ return map("exportedAt", Instant.now().toString(), "schemaVersion", 19,
       // status_note is a CLOB on Oracle, which cannot share a CASE with a text literal.
       if(!done)jdbc.update("UPDATE sprint_task SET status_note=? WHERE id=? AND (status_note IS NULL OR LENGTH(status_note)=0)","Sprint kapanışında tamamlanmadı.",taskId);
       TaskActivity.record(jdbc,mapper,taskId,"sprint-closed",map("from",task.get("STATUS"),"to",done?"done":"undone","automaticBau",bau));
-      jdbc.update("UPDATE backlog_item SET state=? WHERE id=?",done?"Done":"Undone",backlogId);
+      jdbc.update("UPDATE backlog_item SET state=? WHERE id=? AND tenant_id=?",done?"Done":"Undone",backlogId,Tenant.id());
       if(carry.contains(taskId))carried.add(map("taskId",taskId,"backlogId",repeatBacklog(backlogId).get("id"),"reason",done?"repeat":"carryover"));
       // Closing the sprint closes its Done work in Jira too (BAU above all, which never had a Done
       // click); Undone work stays open there because it carries on.
       if(done)jiraTasks.request(taskId);
     }
-    jdbc.update("UPDATE sprint SET status='completed' WHERE id=?",id);
+    jdbc.update("UPDATE sprint SET status='completed' WHERE id=? AND tenant_id=?",id,Tenant.id());
     var authentication=org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
     var frozen=map("version",1,"closedAt",Instant.now().toString(),"closedBy",authentication==null?"system":authentication.getName(),
         "sprint",sprint(id),"capacity",source.get("capacity"),"settings",source.get("settings"),

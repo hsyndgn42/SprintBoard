@@ -35,13 +35,15 @@ public class ApiController {
   @PutMapping("/team/{id}/participation") public Object saveParticipation(@PathVariable String id,@RequestBody Map<String,Object> input){return found(participation.save(id,input));}
   @GetMapping("/team/{id}/capacity-policy") public Object memberCapacity(@PathVariable String id){return viewer.sees(id)?found(memberCapacity.read(id)):forbidden();}
   @PutMapping("/team/{id}/capacity-policy") public Object saveMemberCapacity(@PathVariable String id,@RequestBody Map<String,Object> input){return found(memberCapacity.save(id,input));}
-  @PostMapping("/calendar/turkey-holidays/{year}") public Object importHolidays(@PathVariable int year){return holidays.importYear(year);}
+  @PostMapping("/calendar/turkey-holidays/{year}") public Object importHolidays(@PathVariable int year){requireSuperAdmin("Resmi tatiller yalnız süper yönetici tarafından değiştirilebilir.");return holidays.importYear(year,true);}
+  /** Shared definitions are the same for every team, so a team's PO must not change them. */
+  private static void requireSuperAdmin(String message){if(!Viewer.superAdmin())throw new IllegalArgumentException(message);}
   private static ResponseEntity<?> forbidden(){return ResponseEntity.status(403).body(Map.of("error","Bu kişisel bilgiyi görme yetkiniz yok."));}
   private ResponseEntity<?> found(Object value) {
     return value == null ? ResponseEntity.notFound().build() : ResponseEntity.ok(value);
   }
 
-@GetMapping("/health") public Map<String, Object> health() { return Map.of("status", "ok", "schemaVersion", 47, "backupSchemaVersion", 42); }
+@GetMapping("/health") public Map<String, Object> health() { return Map.of("status", "ok", "schemaVersion", 47, "backupSchemaVersion", BackupService.SCHEMA_VERSION); }
   @PutMapping("/sprints/{id}/flow") public ResponseEntity<?> configureFlow(@PathVariable String id,@RequestBody Map<String,Object> input){return found(workspace.configureFlow(id,input));}
   @PostMapping("/tasks/{id}/remove") public ResponseEntity<?> removeTask(@PathVariable String id,@RequestBody Map<String,Object> input){return found(workspace.removeTask(id,input));}
   @GetMapping("/reports/defect-reserves") public Object defectReserves(){return workspace.defectReserveReports();}
@@ -49,8 +51,9 @@ public class ApiController {
   @PutMapping("/settings/work-schedule") public Object updateWorkSettings(@RequestBody Map<String,Object> input){return workspace.updateWorkSettings(input);}
   @GetMapping("/settings") public Map<String, Object> settings() { return workspace.settings(); }
   @GetMapping("/task-subtypes") public Object subtypes(){return subtypes.list();}
-  @PostMapping("/task-subtypes") public ResponseEntity<?> createSubtype(@RequestBody Map<String,Object> input){return ResponseEntity.status(201).body(subtypes.create(input));}
-  @PutMapping("/task-subtypes/{code}") public ResponseEntity<?> updateSubtype(@PathVariable String code,@RequestBody Map<String,Object> input){return found(subtypes.setActive(code,input));}
+  @PostMapping("/task-subtypes") public ResponseEntity<?> createSubtype(@RequestBody Map<String,Object> input){requireSuperAdmin(SUBTYPES_SHARED);return ResponseEntity.status(201).body(subtypes.create(input));}
+  @PutMapping("/task-subtypes/{code}") public ResponseEntity<?> updateSubtype(@PathVariable String code,@RequestBody Map<String,Object> input){requireSuperAdmin(SUBTYPES_SHARED);return found(subtypes.setActive(code,input));}
+  private static final String SUBTYPES_SHARED="Alt türler yalnız süper yönetici tarafından değiştirilebilir.";
   @GetMapping("/bau-templates") public Object bauTemplates() { return workspace.bauTemplates(); }
   @PostMapping("/bau-templates") public ResponseEntity<?> createBauTemplate(@RequestBody Map<String, Object> input) {
     return ResponseEntity.status(201).body(workspace.createBauTemplate(input));

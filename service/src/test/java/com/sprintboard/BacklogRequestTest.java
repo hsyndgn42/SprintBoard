@@ -27,7 +27,7 @@ class BacklogRequestTest {
 
   @BeforeEach void setup() throws Exception {
     db.update("DELETE FROM backlog_request"); db.update("DELETE FROM login_throttle"); db.update("DELETE FROM app_user");
-    mvc.perform(post("/api/auth/setup").with(csrf()).contentType(MediaType.APPLICATION_JSON).content(json(Map.of("username","admin","password",PASS)))).andExpect(status().isCreated());
+    TestAccounts.teamAdmin(db, PASS);
     admin = login("admin");
     for (String[] account : new String[][]{{"ali","USER"},{"veli","USER"},{"tester","TEST"}})
       mvc.perform(body(post("/api/admin/users"), admin, Map.of("username",account[0],"password",PASS,"role",account[1]))).andExpect(status().isCreated());

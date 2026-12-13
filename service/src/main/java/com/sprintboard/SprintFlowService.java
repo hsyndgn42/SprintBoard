@@ -28,7 +28,7 @@ public class SprintFlowService {
   }
   public Map<String,Object> blocker(String task){if(!RequestMemo.active())return loadBlocker(task);
     // The whole table is read once per page request; task-by-task reads were hundreds of round trips.
-    Map<String,Map<String,Object>> all=RequestMemo.get("bl:all",()->{var m=new HashMap<String,Map<String,Object>>();jdbc.query("SELECT * FROM task_blocker",r->{m.put(r.getString("task_id"),map("blocked",r.getBoolean("blocked"),"reason",r.getString("reason"),"updatedAt",r.getString("updated_at"),"version",r.getInt("version")));});return m;});
+    Map<String,Map<String,Object>> all=RequestMemo.get("bl:all",()->{var m=new HashMap<String,Map<String,Object>>();jdbc.query("SELECT b.* FROM task_blocker b JOIN sprint_task t ON t.id=b.task_id JOIN sprint s ON s.id=t.sprint_id WHERE s.tenant_id=?",r->{m.put(r.getString("task_id"),map("blocked",r.getBoolean("blocked"),"reason",r.getString("reason"),"updatedAt",r.getString("updated_at"),"version",r.getInt("version")));},Tenant.id());return m;});
     var row=all.get(task);return row==null?map("blocked",false,"reason","","updatedAt",null,"version",0):new LinkedHashMap<>(row);}
   private Map<String,Object> loadBlocker(String task){var rows=jdbc.query("SELECT * FROM task_blocker WHERE task_id=?",(r,i)->map("blocked",r.getBoolean("blocked"),"reason",r.getString("reason"),"updatedAt",r.getString("updated_at"),"version",r.getInt("version")),task);return rows.isEmpty()?map("blocked",false,"reason","","updatedAt",null,"version",0):rows.getFirst();}
   public void begin(String sprint,List<Map<String,Object>> tasks,boolean starting){
@@ -65,8 +65,8 @@ public class SprintFlowService {
   }
   @Transactional
   public Map<String,Object> setBlocker(String id,Map<String,Object> input){
-    var ids=jdbc.queryForList("SELECT sprint_id FROM sprint_task WHERE id=?",String.class,id);if(ids.isEmpty())return null;
-    String sprint=ids.getFirst();var status=jdbc.queryForObject("SELECT status FROM sprint WHERE id=? FOR UPDATE",String.class,sprint);
+    var ids=jdbc.queryForList("SELECT t.sprint_id FROM sprint_task t JOIN sprint s ON s.id=t.sprint_id WHERE t.id=? AND s.tenant_id=?",String.class,id,Tenant.id());if(ids.isEmpty())return null;
+    String sprint=ids.getFirst();var status=jdbc.queryForObject("SELECT status FROM sprint WHERE id=? AND tenant_id=? FOR UPDATE",String.class,sprint,Tenant.id());
     if(!"active".equals(status))throw new IllegalArgumentException("Engel yalnız aktif sprintte değiştirilebilir.");
     var rows=jdbc.queryForList("SELECT * FROM sprint_task WHERE id=? FOR UPDATE",id);if(rows.isEmpty())throw new IllegalArgumentException("Görev artık sprintte değil.");
     var task=rows.getFirst();if(BauPolicy.isBau(task)&&Boolean.TRUE.equals(input.get("blocked")))throw new IllegalArgumentException("BAU otomatik Done kabul edilir; engel bildirilemez.");if(!List.of("todo","doing").contains(task.get("STATUS"))||"LEAVE".equals(task.get("WORK_KIND"))||"LEAVE".equals(task.get("TASK_SUBTYPE")))throw new IllegalArgumentException("Engel yalnız açık, izin dışındaki işlere uygulanır.");

@@ -8,11 +8,15 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 @SpringBootTest(properties="spring.datasource.url=jdbc:h2:mem:subtypetest;DB_CLOSE_DELAY=-1")
 @Transactional
+@org.springframework.security.test.context.support.WithMockUser(roles="SUPER_ADMIN")
 class TaskSubtypeServiceTest {
  @Autowired TaskSubtypeService types;
  @Autowired WorkspaceService workspace;
  @Autowired JdbcTemplate jdbc;
  private Map<String,Object> task(String category,String code){return Map.of("title","Subtype QA","size","SMALL","taskCategory",category,"taskSubtype",code);}
+ @Test @org.springframework.security.test.context.support.WithMockUser(roles="ADMIN") void teamAdminCannotChangeSharedSubtypes(){
+   assertThrows(IllegalArgumentException.class,()->types.create(Map.of("category","TEST","label","Team Only Test")));
+ }
  @Test void customClassificationAndInactiveHistory(){
    String code=types.create(Map.of("category","TEST","label","Security Test")).get("code").toString();
    String id=workspace.createBacklog(task("TEST",code)).get("id").toString();

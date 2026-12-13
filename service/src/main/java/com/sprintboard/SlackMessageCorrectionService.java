@@ -22,9 +22,9 @@ public class SlackMessageCorrectionService {
  @SuppressWarnings("unchecked") private Map<String,Object> parsed(String value){try{return mapper.readValue(value,Map.class);}catch(Exception e){throw new IllegalStateException("Mesaj okunamadı.");}}
  @Transactional public Map<String,Object> correct(boolean backlog,String id,Map<String,Object> input,String actor){
   admin();String table=backlog?"slack_backlog_inbox":"slack_inbox";
-  var rows=db.query("SELECT * FROM "+table+" WHERE id=? FOR UPDATE",(r,n)->{
+  var rows=db.query("SELECT * FROM "+table+" WHERE id=? AND tenant_id=? FOR UPDATE",(r,n)->{
    var row=new LinkedHashMap<String,Object>();for(String key:List.of("status","parsed_json","team_id","channel_id","message_ts","source_url","user_id","source_key"))row.put(key,r.getString(key));return row;
-  },id);
+  },id,Tenant.id());
   if(rows.isEmpty())throw new IllegalArgumentException("Slack mesajı bulunamadı.");var current=rows.getFirst();
   if(!Set.of("PENDING","INVALID").contains(current.get("status")))throw new IllegalArgumentException("Sonuçlanmış mesaj düzenlenemez.");
   if(!Objects.equals(fingerprint(current.get("parsed_json").toString()),input.get("fingerprint")))throw new IllegalArgumentException("Mesaj başka bir işlemde değişti; listeyi yenileyin.");
@@ -33,9 +33,9 @@ public class SlackMessageCorrectionService {
   var correction=new LinkedHashMap<>(backlog?SlackBacklogParser.parse(text,config.backlogTemplate(),current.get("channel_id").toString()):SlackDefectParser.parse(text,config.template()));
   if(!Boolean.TRUE.equals(correction.get("valid")))throw new IllegalArgumentException(String.join(" ",(List<String>)correction.get("errors")));
   correction.put("correctedBy",actor);correction.put("correctedAt",Instant.now().toString());correction.put("correctionConfigVersion",config.version());
-  db.update("UPDATE "+table+" SET parsed_json=?,status='PENDING' WHERE id=?",json(correction),id);
-  db.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json) VALUES(CURRENT_TIMESTAMP,?,?,'CORRECTED',?)",backlog?"slack-backlog":"slack-inbox",id,json(Map.of("actor",actor,"sourceUrl",current.get("source_url"),"senderId",current.get("user_id"),"before",parsed(current.get("parsed_json").toString()),"after",correction)));
-  if(db.queryForObject("SELECT COUNT(*) FROM slack_receipt_reaction WHERE source_key=?",Integer.class,current.get("source_key"))==0)SlackReceiptService.enqueue(db,current.get("team_id").toString(),current.get("channel_id").toString(),current.get("message_ts").toString());
+  db.update("UPDATE "+table+" SET parsed_json=?,status='PENDING' WHERE id=? AND tenant_id=?",json(correction),id,Tenant.id());
+  db.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json,tenant_id) VALUES(CURRENT_TIMESTAMP,?,?,'CORRECTED',?,?)",backlog?"slack-backlog":"slack-inbox",id,json(Map.of("actor",actor,"sourceUrl",current.get("source_url"),"senderId",current.get("user_id"),"before",parsed(current.get("parsed_json").toString()),"after",correction)),Tenant.present()?Tenant.id():null);
+  if(db.queryForObject("SELECT COUNT(*) FROM slack_receipt_reaction WHERE source_key=? AND tenant_id=?",Integer.class,current.get("source_key"),Tenant.id())==0)SlackReceiptService.enqueue(db,current.get("team_id").toString(),current.get("channel_id").toString(),current.get("message_ts").toString());
   return Map.of("status","PENDING");
  }
 }

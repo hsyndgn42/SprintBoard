@@ -22,8 +22,11 @@ Map.of("code","DEFECT_SUPPORT","category","BAU","label","Defect Support","active
 Map.of("code","OTHER_BAU","category","BAU","label","Diğer BAU","active",true,"system_type",true));}
  private final JdbcTemplate jdbc;
  public TaskSubtypeService(JdbcTemplate jdbc){this.jdbc=jdbc;}
- public List<Map<String,Object>> list(){return jdbc.query("SELECT s.*,(SELECT COUNT(*) FROM backlog_item b WHERE b.task_subtype=s.code) usage_count FROM task_subtype s ORDER BY category,system_type DESC,label,code",(rs,i)->Map.of("code",rs.getString("code"),"category",rs.getString("category"),"label",rs.getString("label"),"active",rs.getBoolean("active"),"systemType",rs.getBoolean("system_type"),"protected",rs.getBoolean("system_type")&&"BAU".equals(rs.getString("category")),"usageCount",rs.getInt("usage_count")));}
+ // The catalogue is shared: its owner (super admin) sees usage across all teams, a team only its own.
+ public List<Map<String,Object>> list(){boolean all=Viewer.superAdmin();return jdbc.query("SELECT s.*,(SELECT COUNT(*) FROM backlog_item b WHERE b.task_subtype=s.code"+(all?"":" AND b.tenant_id=?")+") usage_count FROM task_subtype s ORDER BY category,system_type DESC,label,code",(rs,i)->Map.of("code",rs.getString("code"),"category",rs.getString("category"),"label",rs.getString("label"),"active",rs.getBoolean("active"),"systemType",rs.getBoolean("system_type"),"protected",rs.getBoolean("system_type")&&"BAU".equals(rs.getString("category")),"usageCount",rs.getInt("usage_count")),all?new Object[]{}:new Object[]{Tenant.id()});}
+ private static void requireSuperAdmin(){if(!Viewer.superAdmin())throw new IllegalArgumentException("Alt türler yalnız süper yönetici tarafından değiştirilebilir.");}
  @Transactional public Map<String,Object> create(Map<String,Object> input){
+   requireSuperAdmin();
    String category=Objects.toString(input.get("category"),""),label=Objects.toString(input.get("label"),"").trim();
    if(!Set.of("DEV","DESIGN","ANALYZE","TEST","DEFECT","BAU").contains(category))throw new IllegalArgumentException("Geçersiz ana iş türü.");
    if(label.isBlank()||label.length()>80)throw new IllegalArgumentException("Alt tür adı 1–80 karakter olmalı.");
@@ -34,6 +37,7 @@ Map.of("code","OTHER_BAU","category","BAU","label","Diğer BAU","active",true,"s
    audit(code,"subtype-created");return list().stream().filter(r->code.equals(r.get("code"))).findFirst().orElseThrow();
  }
  @Transactional public Map<String,Object> setActive(String code,Map<String,Object> input){
+   requireSuperAdmin();
    if(!(input.get("active") instanceof Boolean))throw new IllegalArgumentException("Etkinlik seçimi gerekli.");
    if(input.keySet().stream().anyMatch(k->!k.equals("active")))throw new IllegalArgumentException("Alt türün adı, kodu ve ana türü değiştirilemez; yeni alt tür oluşturun.");
    jdbc.queryForList("SELECT code FROM task_subtype FOR UPDATE");
@@ -50,5 +54,5 @@ Map.of("code","OTHER_BAU","category","BAU","label","Diğer BAU","active",true,"s
    if(rows.isEmpty())throw new IllegalArgumentException("Alt tür bu ana iş türüne ait değil.");
    if(!existing&&!Boolean.TRUE.equals(rows.getFirst().get("ACTIVE")))throw new IllegalArgumentException("Pasif alt tür yeni seçimde kullanılamaz. Etkin bir alt tür seçin.");
  }
- private void audit(String code,String action){jdbc.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json) VALUES(CURRENT_TIMESTAMP,'task-subtype',?,?,'{}')",code,action);}
+ private void audit(String code,String action){jdbc.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json,tenant_id) VALUES(CURRENT_TIMESTAMP,'task-subtype',?,?,'{}',?)",code,action,Tenant.present()?Tenant.id():null);}
 }

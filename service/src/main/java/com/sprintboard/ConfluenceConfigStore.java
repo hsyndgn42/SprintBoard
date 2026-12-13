@@ -15,12 +15,12 @@ public class ConfluenceConfigStore {
  }
 
  public Config load(){
-  var rows=db.query("SELECT * FROM confluence_config WHERE id=1",(r,n)->new Config(JiraConfigStore.trimUrl(r.getString("base_url")),r.getString("space_key"),r.getString("parent_page_id"),r.getBoolean("enabled"),r.getInt("version"),!r.getString("pat_secret").isBlank(),r.getString("backlog_page_id")));
+  var rows=db.query("SELECT * FROM confluence_config WHERE id=?",(r,n)->new Config(JiraConfigStore.trimUrl(r.getString("base_url")),r.getString("space_key"),r.getString("parent_page_id"),r.getBoolean("enabled"),r.getInt("version"),!r.getString("pat_secret").isBlank(),r.getString("backlog_page_id")),Tenant.id());
   return rows.isEmpty()?new Config("","","",false,0,false):rows.getFirst();
  }
 
  public String token(){
-  var rows=db.query("SELECT pat_secret FROM confluence_config WHERE id=1",(r,n)->r.getString("pat_secret"));
+  var rows=db.query("SELECT pat_secret FROM confluence_config WHERE id=?",(r,n)->r.getString("pat_secret"),Tenant.id());
   if(rows.isEmpty()||rows.getFirst().isBlank())throw new IllegalArgumentException("Confluence kişisel erişim tokenı girilmemiş.");
   return vault.decrypt(rows.getFirst());
  }
@@ -35,18 +35,18 @@ public class ConfluenceConfigStore {
   if(c.enabled()&&(baseUrl.isEmpty()||space.isEmpty()))throw new IllegalArgumentException("Entegrasyonu açmadan önce Confluence adresi ve alan anahtarı girilmeli.");
   if(c.version()==0){
    if(c.enabled()&&pat.isBlank())throw new IllegalArgumentException("Entegrasyonu açmadan önce bir token girilmeli.");
-   try{db.update("INSERT INTO confluence_config(id,base_url,space_key,parent_page_id,pat_secret,enabled,version,backlog_page_id) VALUES(1,?,?,?,?,?,1,?)",baseUrl,space,parent,vault.encrypt(pat),c.enabled(),backlog);}
+   try{db.update("INSERT INTO confluence_config(id,base_url,space_key,parent_page_id,pat_secret,enabled,version,backlog_page_id) VALUES(?,?,?,?,?,?,1,?)",Tenant.id(),baseUrl,space,parent,vault.encrypt(pat),c.enabled(),backlog);}
    catch(org.springframework.dao.DuplicateKeyException e){throw new IllegalArgumentException("Confluence ayarları değişti; sayfayı yenileyin.");}
    return 1;
   }
   // An empty token means "leave it as it is"; the form never receives the stored value back.
   int updated=pat.isBlank()
-   ?db.update("UPDATE confluence_config SET base_url=?,space_key=?,parent_page_id=?,backlog_page_id=?,enabled=?,version=version+1 WHERE id=1 AND version=?",baseUrl,space,parent,backlog,c.enabled(),c.version())
-   :db.update("UPDATE confluence_config SET base_url=?,space_key=?,parent_page_id=?,backlog_page_id=?,pat_secret=?,enabled=?,version=version+1 WHERE id=1 AND version=?",baseUrl,space,parent,backlog,vault.encrypt(pat),c.enabled(),c.version());
+   ?db.update("UPDATE confluence_config SET base_url=?,space_key=?,parent_page_id=?,backlog_page_id=?,enabled=?,version=version+1 WHERE id=? AND version=?",baseUrl,space,parent,backlog,c.enabled(),Tenant.id(),c.version())
+   :db.update("UPDATE confluence_config SET base_url=?,space_key=?,parent_page_id=?,backlog_page_id=?,pat_secret=?,enabled=?,version=version+1 WHERE id=? AND version=?",baseUrl,space,parent,backlog,vault.encrypt(pat),c.enabled(),Tenant.id(),c.version());
   if(updated!=1)throw new IllegalArgumentException("Confluence ayarları değişti; sayfayı yenileyin.");
   if(c.enabled()&&pat.isBlank()&&!load().patConfigured())throw new IllegalArgumentException("Entegrasyonu açmadan önce bir token girilmeli.");
   return c.version()+1;
  }
 
- public void forget(){db.update("UPDATE confluence_config SET pat_secret='',enabled=false,version=version+1 WHERE id=1");}
+ public void forget(){db.update("UPDATE confluence_config SET pat_secret='',enabled=false,version=version+1 WHERE id=?",Tenant.id());}
 }

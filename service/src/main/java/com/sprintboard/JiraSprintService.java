@@ -36,7 +36,7 @@ public class JiraSprintService {
  public void request(String sprintId){
   if(sprintId==null||sprintId.isBlank())return;
   if(!configs.load().enabled())return;
-  db.update("UPDATE sprint SET jira_sprint_state=CASE WHEN jira_sprint_id IS NULL THEN 'PENDING' ELSE 'SENT' END,jira_sprint_error='',jira_sprint_attempts=0,jira_sprint_retry_at=NULL WHERE id=?",sprintId);
+  db.update("UPDATE sprint SET jira_sprint_state=CASE WHEN jira_sprint_id IS NULL THEN 'PENDING' ELSE 'SENT' END,jira_sprint_error='',jira_sprint_attempts=0,jira_sprint_retry_at=NULL WHERE id=? AND tenant_id=?",sprintId,Tenant.id());
  }
 
  /** Lists the board's open sprints so an operator picks a name instead of hunting for a number. */
@@ -67,7 +67,7 @@ public class JiraSprintService {
   if(!config.enabled())throw new IllegalArgumentException("Jira entegrasyonu kapalı.");
   String wanted=jiraSprintId==null?"":jiraSprintId.trim();
   if(!wanted.matches("[0-9]{1,18}"))throw new IllegalArgumentException("Jira sprint kimliği yalnız rakamlardan oluşur. Jira sprintini açıp adres satırındaki sayıyı girin.");
-  if(db.queryForObject("SELECT COUNT(*) FROM sprint WHERE id=?",Integer.class,sprintId)==0)return null;
+  if(db.queryForObject("SELECT COUNT(*) FROM sprint WHERE id=? AND tenant_id=?",Integer.class,sprintId,Tenant.id())==0)return null;
   long id=Long.parseLong(wanted);
   var found=transport.get(config.baseUrl(),configs.token(),"/rest/agile/1.0/sprint/"+id,Map.of());
   String name=found.path("name").asText("");
@@ -77,7 +77,7 @@ public class JiraSprintService {
     ?"Bu sprint "+origin+" numaralı panoya ait, ayarlardaki pano ise "+board+". İşler yine de bu sprinte aktarılacak.":"";
   // A different Jira sprint means the earlier placements no longer describe where the work sits.
   db.update("DELETE FROM jira_sprint_issue WHERE sprint_id=? AND ?<>COALESCE((SELECT jira_sprint_id FROM sprint WHERE id=?),-1)",sprintId,id,sprintId);
-  db.update("UPDATE sprint SET jira_sprint_id=?,jira_sprint_name=?,jira_sprint_state='SENT',jira_sprint_error=?,jira_sprint_attempts=0,jira_sprint_retry_at=NULL WHERE id=?",id,name,warning,sprintId);
+  db.update("UPDATE sprint SET jira_sprint_id=?,jira_sprint_name=?,jira_sprint_state='SENT',jira_sprint_error=?,jira_sprint_attempts=0,jira_sprint_retry_at=NULL WHERE id=? AND tenant_id=?",id,name,warning,sprintId,Tenant.id());
   audit(sprintId,"jira-sprint-linked",Map.of("jiraSprintId",id,"name",name));
   return status(sprintId);
  }
@@ -88,11 +88,11 @@ public class JiraSprintService {
   */
  public void removed(String sprintId,String backlogId){
   if(!configs.load().enabled())return;
-  if(db.update("UPDATE jira_sprint_issue SET removed_at=? WHERE sprint_id=? AND backlog_id=?",now(),sprintId,backlogId)>0)request(sprintId);
+  if(db.update("UPDATE jira_sprint_issue SET removed_at=? WHERE sprint_id=? AND backlog_id=? AND EXISTS (SELECT 1 FROM sprint s WHERE s.id=jira_sprint_issue.sprint_id AND s.tenant_id=?)",now(),sprintId,backlogId,Tenant.id())>0)request(sprintId);
  }
 
  public Map<String,Object> status(String sprintId){
-  var rows=db.queryForList("SELECT jira_sprint_id,jira_sprint_name,jira_sprint_state,jira_sprint_error FROM sprint WHERE id=?",sprintId);
+  var rows=db.queryForList("SELECT jira_sprint_id,jira_sprint_name,jira_sprint_state,jira_sprint_error FROM sprint WHERE id=? AND tenant_id=?",sprintId,Tenant.id());
   if(rows.isEmpty())return null;
   var row=rows.getFirst();
   var out=new LinkedHashMap<String,Object>();
@@ -128,7 +128,7 @@ public class JiraSprintService {
  public boolean syncNext(){
   var config=configs.load();
   if(!config.enabled())return false;
-  var waiting=db.queryForList("SELECT * FROM sprint WHERE jira_sprint_state IN ('PENDING','SENT') AND status IN ('active','planned') AND (jira_sprint_retry_at IS NULL OR jira_sprint_retry_at<=?) ORDER BY \"NUMBER\" FETCH FIRST 1 ROWS ONLY",now());
+  var waiting=db.queryForList("SELECT * FROM sprint WHERE tenant_id=? AND jira_sprint_state IN ('PENDING','SENT') AND status IN ('active','planned') AND (jira_sprint_retry_at IS NULL OR jira_sprint_retry_at<=?) ORDER BY \"NUMBER\" FETCH FIRST 1 ROWS ONLY",Tenant.id(),now());
   if(waiting.isEmpty())return false;
   var sprint=waiting.getFirst();
   String id=String.valueOf(sprint.get("ID"));
@@ -170,8 +170,8 @@ public class JiraSprintService {
   var created=transport.post(config.baseUrl(),configs.token(),"/rest/agile/1.0/sprint",body);
   long jiraId=created.path("id").asLong();
   if(jiraId<=0)throw new IllegalStateException("Jira sprint kimliği dönmedi.");
-  db.update("UPDATE sprint SET jira_sprint_id=?,jira_sprint_name=?,jira_sprint_state='SENT',jira_sprint_error='',jira_sprint_attempts=0,jira_sprint_retry_at=NULL WHERE id=?",
-    jiraId,created.path("name").asText(name),id);
+  db.update("UPDATE sprint SET jira_sprint_id=?,jira_sprint_name=?,jira_sprint_state='SENT',jira_sprint_error='',jira_sprint_attempts=0,jira_sprint_retry_at=NULL WHERE id=? AND tenant_id=?",
+    jiraId,created.path("name").asText(name),id,Tenant.id());
   audit(id,"jira-sprint-created",Map.of("jiraSprintId",jiraId,"name",created.path("name").asText(name)));
 
   if("active".equals(sprint.get("STATUS"))&&start!=null&&end!=null){
@@ -199,7 +199,7 @@ public class JiraSprintService {
   if(keys.isEmpty()){
    // Nothing is waiting right now, so stop polling this sprint until a PBI shows up. A connection error
    // left by an earlier retry (attempts>0) is no longer true; an activation note (attempts=0) stays.
-   db.update("UPDATE sprint SET jira_sprint_retry_at=?,jira_sprint_error=CASE WHEN jira_sprint_attempts>0 THEN '' ELSE jira_sprint_error END,jira_sprint_attempts=0 WHERE id=?",clock.instant().plusSeconds(60).toString(),sprintId);
+   db.update("UPDATE sprint SET jira_sprint_retry_at=?,jira_sprint_error=CASE WHEN jira_sprint_attempts>0 THEN '' ELSE jira_sprint_error END,jira_sprint_attempts=0 WHERE id=? AND tenant_id=?",clock.instant().plusSeconds(60).toString(),sprintId,Tenant.id());
    return false;
   }
   var body=mapper.createObjectNode();var array=body.putArray("issues");
@@ -208,7 +208,7 @@ public class JiraSprintService {
   for(var row:keys)
    Sql.upsert(db,"jira_sprint_issue","sprint_id,backlog_id","jira_issue_key,placed_at",
      sprintId,row.get("BACKLOG_ID"),row.get("JIRA_ISSUE_KEY"),now());
-  db.update("UPDATE sprint SET jira_sprint_error='',jira_sprint_attempts=0,jira_sprint_retry_at=NULL WHERE id=?",sprintId);
+  db.update("UPDATE sprint SET jira_sprint_error='',jira_sprint_attempts=0,jira_sprint_retry_at=NULL WHERE id=? AND tenant_id=?",sprintId,Tenant.id());
   audit(sprintId,"jira-sprint-issues-placed",Map.of("jiraSprintId",jiraSprintId,"count",keys.size()));
   return true;
  }
@@ -228,8 +228,8 @@ public class JiraSprintService {
   for(var row:gone){
    String backlogId=Objects.toString(row.get("BACKLOG_ID"),"");
    boolean elsewhere=db.queryForObject("""
-     SELECT COUNT(*) FROM jira_sprint_issue p JOIN sprint s ON s.id=p.sprint_id
-     WHERE p.backlog_id=? AND p.sprint_id<>? AND p.removed_at IS NULL AND s.status IN ('active','planned')""",Integer.class,backlogId,sprintId)>0;
+     SELECT COUNT(*) FROM jira_sprint_issue p JOIN sprint s ON s.id=p.sprint_id AND s.tenant_id=?
+     WHERE p.backlog_id=? AND p.sprint_id<>? AND p.removed_at IS NULL AND s.status IN ('active','planned')""",Integer.class,Tenant.id(),backlogId,sprintId)>0;
    if(!elsewhere)keys.add(Objects.toString(row.get("JIRA_ISSUE_KEY"),""));
   }
   if(!keys.isEmpty()){
@@ -253,22 +253,22 @@ public class JiraSprintService {
 
  private static int attempts(Map<String,Object> sprint){return sprint.get("JIRA_SPRINT_ATTEMPTS") instanceof Number n?n.intValue():0;}
  private void block(String id,String reason){
-  db.update("UPDATE sprint SET jira_sprint_state='BLOCKED',jira_sprint_error=?,jira_sprint_retry_at=NULL WHERE id=?",reason,id);
+  db.update("UPDATE sprint SET jira_sprint_state='BLOCKED',jira_sprint_error=?,jira_sprint_retry_at=NULL WHERE id=? AND tenant_id=?",reason,id,Tenant.id());
   audit(id,"jira-sprint-blocked",Map.of("reason",reason));
  }
  private void fail(String id,String reason){
-  db.update("UPDATE sprint SET jira_sprint_state='FAILED',jira_sprint_attempts=jira_sprint_attempts+1,jira_sprint_error=?,jira_sprint_retry_at=NULL WHERE id=?",reason,id);
+  db.update("UPDATE sprint SET jira_sprint_state='FAILED',jira_sprint_attempts=jira_sprint_attempts+1,jira_sprint_error=?,jira_sprint_retry_at=NULL WHERE id=? AND tenant_id=?",reason,id,Tenant.id());
   audit(id,"jira-sprint-failed",Map.of("error",reason));
  }
  private void defer(String id,int attempts,long seconds,String reason){
-  db.update("UPDATE sprint SET jira_sprint_attempts=jira_sprint_attempts+1,jira_sprint_error=?,jira_sprint_retry_at=? WHERE id=?",
-    reason,clock.instant().plusSeconds(seconds).toString(),id);
+  db.update("UPDATE sprint SET jira_sprint_attempts=jira_sprint_attempts+1,jira_sprint_error=?,jira_sprint_retry_at=? WHERE id=? AND tenant_id=?",
+    reason,clock.instant().plusSeconds(seconds).toString(),id,Tenant.id());
  }
- private void note(String id,String text){db.update("UPDATE sprint SET jira_sprint_error=? WHERE id=?",text.length()>900?text.substring(0,900):text,id);}
+ private void note(String id,String text){db.update("UPDATE sprint SET jira_sprint_error=? WHERE id=? AND tenant_id=?",text.length()>900?text.substring(0,900):text,id,Tenant.id());}
  private void audit(String sprintId,String action,Map<String,Object> detail){
   try{
    var details=new LinkedHashMap<String,Object>(detail);details.put("actor","system");
-   db.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json) VALUES(?,?,?,?,?)",Timestamp.from(clock.instant()),"jira",sprintId,action,mapper.writeValueAsString(details));
+   db.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json,tenant_id) VALUES(?,?,?,?,?,?)",Timestamp.from(clock.instant()),"jira",sprintId,action,mapper.writeValueAsString(details),Tenant.present()?Tenant.id():null);
   }catch(Exception ignored){/* an audit gap must not undo a successful send */}
  }
  private static String message(RuntimeException failure){

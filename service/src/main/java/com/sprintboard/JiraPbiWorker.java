@@ -14,8 +14,8 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class JiraPbiWorker {
- private final JiraPbiService pbi; private final JiraSprintService sprints; private final JiraAssignmentService assignments; private final boolean enabled;
- public JiraPbiWorker(JiraPbiService pbi,JiraSprintService sprints,JiraAssignmentService assignments,@Value("${sprintboard.jira.worker-enabled:true}") boolean enabled){this.pbi=pbi;this.sprints=sprints;this.assignments=assignments;this.enabled=enabled;}
+ private final JiraPbiService pbi; private final JiraSprintService sprints; private final JiraAssignmentService assignments; private final TeamService teams; private final boolean enabled;
+ public JiraPbiWorker(JiraPbiService pbi,JiraSprintService sprints,JiraAssignmentService assignments,TeamService teams,@Value("${sprintboard.jira.worker-enabled:true}") boolean enabled){this.pbi=pbi;this.sprints=sprints;this.assignments=assignments;this.teams=teams;this.enabled=enabled;}
 
  @Scheduled(fixedDelay=2000,initialDelay=20000) public void scheduled(){if(enabled)tick();}
 
@@ -25,10 +25,20 @@ public class JiraPbiWorker {
   * succeed. Starting up is the one moment where trying again costs nothing.
   */
  @EventListener(ContextRefreshedEvent.class) public void retryOnStartup(){
-  if(enabled)assignments.retryFailed();
+  if(!enabled)return;
+  for(int team:teams.activeIds())
+   try{Tenant.run(team,assignments::retryFailed);}
+   catch(RuntimeException unexpected){/* one team's failure must not keep the others from retrying */}
  }
 
+ /** Each active team gets one step with its own Jira settings; the transport keeps the shared pace. */
  synchronized void tick(){
+  for(int team:teams.activeIds())
+   try{Tenant.run(team,this::tickTeam);}
+   catch(RuntimeException unexpected){/* one team's failure must not stop the others */}
+ }
+
+ private void tickTeam(){
   // PBIs come first: a sprint cannot be filled with issues that do not exist yet.
   try{if(pbi.sendNext())return;}
   catch(RuntimeException unexpected){return;/* the row keeps its own error state; the next tick retries */}

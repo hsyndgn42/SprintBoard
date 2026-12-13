@@ -27,16 +27,24 @@ public class JiraDefectIntakeService {
 
  private final JdbcTemplate db; private final JiraConfigStore configs; private final JiraTransport transport;
  private final ObjectMapper mapper; private final WorkspaceService workspace; private final Clock clock; private final boolean workerEnabled;
- private volatile String lastRunAt="", lastError=""; private volatile int lastImported;
+ /** Last run of each team, shown on that team's queue screen. */
+ private record Run(String at,String error,int imported){}
+ private final Map<Integer,Run> runs=new java.util.concurrent.ConcurrentHashMap<>();
+ private TeamService teams;
 
  public JiraDefectIntakeService(JdbcTemplate db,JiraConfigStore configs,JiraTransport transport,ObjectMapper mapper,WorkspaceService workspace,Clock clock,@Value("${sprintboard.jira.worker-enabled:true}") boolean workerEnabled){
   this.db=db;this.configs=configs;this.transport=transport;this.mapper=mapper;this.workspace=workspace;this.clock=clock;this.workerEnabled=workerEnabled;
  }
+ // Setter injection keeps the constructor used by the unit tests; without it the worker serves only the current team.
+ @org.springframework.beans.factory.annotation.Autowired void setTeams(TeamService teams){this.teams=teams;}
 
  @Scheduled(fixedDelay=600000,initialDelay=60000) public void scheduled(){
   if(!workerEnabled)return;
-  var c=configs.load();
-  if(active(c))try{fetch();}catch(RuntimeException ignored){/* kept in lastError for the queue screen */}
+  for(int team:teams==null?List.of(Tenant.id()):teams.activeIds())
+   Tenant.run(team,()->{
+    try{if(active(configs.load()))fetch();}
+    catch(RuntimeException ignored){/* kept in the team's last error for the queue screen */}
+   });
  }
 
  private static boolean active(JiraConfigStore.Config c){return c.enabled()&&c.patConfigured()&&c.defectImportEnabled()&&!c.baseUrl().isBlank()&&!c.defectAssignee().isBlank();}
@@ -51,9 +59,12 @@ public class JiraDefectIntakeService {
  public synchronized Map<String,Object> fetch(){
   var c=configs.load();
   if(!active(c))throw new IllegalArgumentException("Jira defect çekme kapalı ya da Jira bağlantısı/atanan kullanıcı eksik.");
-  lastRunAt=clock.instant().toString();
-  var known=new HashSet<String>(db.queryForList("SELECT jira_key FROM jira_defect_inbox",String.class));
-  var knownIds=new HashSet<Long>(db.queryForList("SELECT jira_issue_id FROM jira_defect_inbox",Long.class));
+  int team=Tenant.id();
+  String runAt=clock.instant().toString();
+  var previous=runs.getOrDefault(team,new Run("","",0));
+  runs.put(team,new Run(runAt,previous.error(),previous.imported()));
+  var known=new HashSet<String>(db.queryForList("SELECT jira_key FROM jira_defect_inbox WHERE tenant_id=?",String.class,team));
+  var knownIds=new HashSet<Long>(db.queryForList("SELECT jira_issue_id FROM jira_defect_inbox WHERE tenant_id=?",Long.class,team));
   int imported=0;RuntimeException failure=null;var errors=new ArrayList<String>();
   // Each query runs on its own: a project the token cannot see must not stop the other one.
   for(String[] source:new String[][]{{"TEST",c.defectJql(),"Test defect sorgusu"},{"PROD",c.prodDefectJql(),"Prod defect sorgusu"}}){
@@ -63,7 +74,8 @@ public class JiraDefectIntakeService {
     if(failure==null)failure=e;
    }
   }
-  lastImported=imported;lastError=String.join(" · ",errors);
+  String lastError=String.join(" · ",errors);
+  runs.put(team,new Run(runAt,lastError,imported));
   if(failure!=null)throw new IllegalStateException(lastError,failure);
   return status();
  }
@@ -82,8 +94,8 @@ public class JiraDefectIntakeService {
     String key=issue.path("key").asText("");long id=issue.path("id").asLong(0);
     if(key.isBlank()||id==0||known.contains(key)||knownIds.contains(id)||inBacklog(key))continue;
     var f=issue.path("fields");
-    db.update("INSERT INTO jira_defect_inbox(id,jira_key,jira_issue_id,summary,description,tc_task_id,case_found_in,jira_status,jira_priority,reporter_name,fetched_at,status,defect_kind) VALUES(?,?,?,?,?,?,?,?,?,?,?,'PENDING',?)",
-      "jira-defect-"+UUID.randomUUID(),key,id,cut(f.path("summary").asText(""),500),f.path("description").asText(""),cut(plain(f.path(tcField)),60),cut(plain(foundField.isBlank()?null:f.path(foundField)),80),
+    db.update("INSERT INTO jira_defect_inbox(id,tenant_id,jira_key,jira_issue_id,summary,description,tc_task_id,case_found_in,jira_status,jira_priority,reporter_name,fetched_at,status,defect_kind) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'PENDING',?)",
+      "jira-defect-"+UUID.randomUUID(),Tenant.id(),key,id,cut(f.path("summary").asText(""),500),f.path("description").asText(""),cut(plain(f.path(tcField)),60),cut(plain(foundField.isBlank()?null:f.path(foundField)),80),
       cut(f.path("status").path("name").asText(""),60),cut(f.path("priority").path("name").asText(""),40),cut(f.path("reporter").path("displayName").asText(""),300),clock.instant().toString(),kind);
     known.add(key);knownIds.add(id);imported++;
    }
@@ -93,7 +105,7 @@ public class JiraDefectIntakeService {
  }
  /** Defects were copied in by pasting the key into a backlog title before this queue existed. */
  private boolean inBacklog(String key){
-  for(String title:db.queryForList("SELECT title FROM backlog_item WHERE UPPER(title) LIKE ?",String.class,"%"+key.toUpperCase(Locale.ROOT)+"%"))
+  for(String title:db.queryForList("SELECT title FROM backlog_item WHERE tenant_id=? AND UPPER(title) LIKE ?",String.class,Tenant.id(),"%"+key.toUpperCase(Locale.ROOT)+"%"))
    if(JiraPbiService.defectKeys(title,key.substring(0,key.indexOf('-'))).contains(key.toUpperCase(Locale.ROOT)))return true;
   return false;
  }
@@ -111,7 +123,8 @@ public class JiraDefectIntakeService {
   var c=configs.load();var s=new LinkedHashMap<String,Object>();
   s.put("enabled",c.defectImportEnabled());s.put("ready",c.enabled()&&c.patConfigured()&&!c.defectAssignee().isBlank());
   s.put("assignee",c.defectAssignee());s.put("jql",c.defectJql());s.put("prodJql",c.prodDefectJql());
-  s.put("lastRunAt",lastRunAt);s.put("lastImported",lastImported);s.put("lastError",lastError);
+  var run=runs.getOrDefault(Tenant.id(),new Run("","",0));
+  s.put("lastRunAt",run.at());s.put("lastImported",run.imported());s.put("lastError",run.error());
   return s;
  }
 
@@ -145,19 +158,20 @@ public class JiraDefectIntakeService {
 
  public Map<String,Object> list(String filter,int page){
   if(!Set.of("WAITING","APPROVED","REJECTED","ALL").contains(filter)||page<0||page>100000)throw new IllegalArgumentException("Geçersiz kuyruk filtresi.");
-  String where=switch(filter){case "WAITING"->" WHERE status='PENDING'";case "ALL"->"";default->" WHERE status='"+filter+"'";};
+  int team=Tenant.id();
+  String where=" WHERE tenant_id=?"+(switch(filter){case "WAITING"->" AND status='PENDING'";case "ALL"->"";default->" AND status='"+filter+"'";});
   String base=configs.load().baseUrl();
   var out=new LinkedHashMap<String,Object>();
-  out.put("items",db.query("SELECT * FROM jira_defect_inbox"+where+" ORDER BY fetched_at DESC,id OFFSET ? ROWS FETCH NEXT 20 ROWS ONLY",(r,n)->row(r,base),page*20));
-  out.put("total",db.queryForObject("SELECT COUNT(*) FROM jira_defect_inbox"+where,Integer.class));
-  out.put("pending",db.queryForObject("SELECT COUNT(*) FROM jira_defect_inbox WHERE status='PENDING'",Integer.class));
+  out.put("items",db.query("SELECT * FROM jira_defect_inbox"+where+" ORDER BY fetched_at DESC,id OFFSET ? ROWS FETCH NEXT 20 ROWS ONLY",(r,n)->row(r,base),team,page*20));
+  out.put("total",db.queryForObject("SELECT COUNT(*) FROM jira_defect_inbox"+where,Integer.class,team));
+  out.put("pending",db.queryForObject("SELECT COUNT(*) FROM jira_defect_inbox WHERE tenant_id=? AND status='PENDING'",Integer.class,team));
   out.put("intake",status());
   return out;
  }
 
  @Transactional public Map<String,Object> decide(String id,Map<String,Object> input,String actor){
   String base=configs.load().baseUrl();
-  var rows=db.query("SELECT * FROM jira_defect_inbox WHERE id=? FOR UPDATE",(r,n)->row(r,base),id);
+  var rows=db.query("SELECT * FROM jira_defect_inbox WHERE id=? AND tenant_id=? FOR UPDATE",(r,n)->row(r,base),id,Tenant.id());
   if(rows.isEmpty())throw new IllegalArgumentException("Jira defect kaydı bulunamadı.");
   var p=rows.getFirst();
   if(!"PENDING".equals(p.get("status")))throw new IllegalArgumentException("Bu defect için daha önce karar verilmiş; listeyi yenileyin.");
@@ -180,7 +194,7 @@ public class JiraDefectIntakeService {
    draft.put("defect",Map.of("severity",severity,"environment",environment,"verification","NOT_CHECKED"));
    if(target.equals("SPRINT")){
     sprint=Objects.toString(input.get("sprintId"),"");
-    var states=db.queryForList("SELECT status FROM sprint WHERE id=? FOR UPDATE",String.class,sprint);
+    var states=db.queryForList("SELECT status FROM sprint WHERE id=? AND tenant_id=? FOR UPDATE",String.class,sprint,Tenant.id());
     if(states.size()!=1||!states.getFirst().equals("active"))throw new IllegalArgumentException("Seçilen sprint artık aktif değil; güncel sprinti seçin veya backlog'a alın.");
     if(!Boolean.TRUE.equals(input.get("confirmed")))throw new IllegalArgumentException("Aktif sprint kapsamına eklemeyi onaylayın.");
     draft.put("readinessAcknowledged",true);draft.put("reason",note.isBlank()?"Jira defect'i admin onayıyla eklendi.":note);draft.put("reserveTaskId",Objects.toString(input.get("reserveTaskId"),""));
@@ -189,7 +203,7 @@ public class JiraDefectIntakeService {
    db.update("UPDATE defect_detail SET source_url=?,reporter_name=? WHERE backlog_id=?",cut(p.get("url").toString(),300),p.get("reporterName"),backlog);
   }else if(!action.equals("REJECT"))throw new IllegalArgumentException("Karar APPROVE veya REJECT olmalı.");
   String state=action.equals("APPROVE")?"APPROVED":"REJECTED";
-  db.update("UPDATE jira_defect_inbox SET status=?,decided_at=?,decided_by=?,decision_note=?,backlog_id=?,task_id=?,sprint_id=? WHERE id=?",state,clock.instant().toString(),actor,note,backlog,task,sprint,id);
+  db.update("UPDATE jira_defect_inbox SET status=?,decided_at=?,decided_by=?,decision_note=?,backlog_id=?,task_id=?,sprint_id=? WHERE id=? AND tenant_id=?",state,clock.instant().toString(),actor,note,backlog,task,sprint,id,Tenant.id());
   audit(id,state,Map.of("actor",actor,"jiraKey",p.get("jiraKey"),"backlogId",backlog==null?"":backlog,"note",note));
   return Map.of("status",state,"backlogId",backlog==null?"":backlog,"sprintId",sprint==null?"":sprint);
  }
@@ -204,7 +218,7 @@ public class JiraDefectIntakeService {
  }
 
  private void audit(String id,String action,Map<String,Object> detail){
-  try{db.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json) VALUES(CURRENT_TIMESTAMP,'jira-defect-inbox',?,?,?)",id,action,mapper.writeValueAsString(detail));}
+  try{db.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json,tenant_id) VALUES(CURRENT_TIMESTAMP,'jira-defect-inbox',?,?,?,?)",id,action,mapper.writeValueAsString(detail),Tenant.present()?Tenant.id():null);}
   catch(Exception ignored){/* Auditing must never block a decision. */}
  }
 }

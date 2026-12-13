@@ -29,4 +29,15 @@ final class Sql {
     String marks = String.join(",", Collections.nCopies(args.length, "?"));
     jdbc.update("INSERT INTO " + table + "(" + keyColumns + "," + valueColumns + ") VALUES(" + marks + ")", args);
   }
+
+  /**
+   * Serializes settings writes within the current team by locking its estimation_mode row. A new team
+   * has no settings rows yet, so the row is created first (same default as WorkspaceService).
+   */
+  static String lockTeamSettings(JdbcOperations jdbc) {
+    jdbc.update("INSERT INTO product_setting(tenant_id,setting_key,setting_value) SELECT ?,'estimation_mode','SIZE_AND_HOURS' FROM team WHERE id=?"
+        + " AND NOT EXISTS (SELECT 1 FROM product_setting WHERE tenant_id=? AND setting_key='estimation_mode')",
+        Tenant.id(), Tenant.id(), Tenant.id());
+    return jdbc.queryForObject("SELECT setting_value FROM product_setting WHERE tenant_id=? AND setting_key='estimation_mode' FOR UPDATE", String.class, Tenant.id());
+  }
 }

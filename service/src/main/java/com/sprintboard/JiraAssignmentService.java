@@ -34,7 +34,7 @@ public class JiraAssignmentService {
  public void request(String taskId){
   if(taskId==null||taskId.isBlank())return;
   if(!configs.load().enabled())return;
-  if(db.queryForObject("SELECT COUNT(*) FROM sprint_task WHERE id=?",Integer.class,taskId)==0)return;
+  if(db.queryForObject("SELECT COUNT(*) FROM sprint_task t JOIN sprint s ON s.id=t.sprint_id AND s.tenant_id=? WHERE t.id=?",Integer.class,Tenant.id(),taskId)==0)return;
   Sql.upsert(db,"jira_task_sync","task_id","state,attempts,last_error,next_attempt_at,updated_at",taskId,"PENDING",0,"",null,now());
  }
 
@@ -45,7 +45,8 @@ public class JiraAssignmentService {
   */
  public int retryFailed(){
   return db.update("UPDATE jira_task_sync SET state='PENDING',attempts=0,next_attempt_at=NULL,updated_at=? "+
-    "WHERE state='FAILED' OR (state='DONE' AND LENGTH(last_error)>0)",now());
+    "WHERE (state='FAILED' OR (state='DONE' AND LENGTH(last_error)>0))"+
+    " AND task_id IN (SELECT t.id FROM sprint_task t JOIN sprint s ON s.id=t.sprint_id WHERE s.tenant_id=?)",now(),Tenant.id());
  }
 
  /** A renamed or newly mapped Jira account changes the owner of everything this person is on. */
@@ -53,15 +54,17 @@ public class JiraAssignmentService {
   if(memberId==null||memberId.isBlank())return;
   if(!configs.load().enabled())return;
   for(String taskId:db.queryForList("""
-    SELECT a.task_id FROM assignment a JOIN sprint_task t ON t.id=a.task_id JOIN sprint s ON s.id=t.sprint_id
-    WHERE a.member_id=? AND s.status IN ('active','planned')""",String.class,memberId))request(taskId);
+    SELECT a.task_id FROM assignment a JOIN sprint_task t ON t.id=a.task_id JOIN sprint s ON s.id=t.sprint_id AND s.tenant_id=?
+    WHERE a.member_id=? AND s.status IN ('active','planned')""",String.class,Tenant.id(),memberId))request(taskId);
  }
 
  /** One unit of work per call so the whole application stays inside Jira's request budget. */
  public boolean syncNext(){
   var config=configs.load();
   if(!config.enabled())return false;
-  var due=db.queryForList("SELECT task_id,attempts,assignee,adopted FROM jira_task_sync WHERE state='PENDING' AND (next_attempt_at IS NULL OR next_attempt_at<=?) ORDER BY updated_at FETCH FIRST 1 ROWS ONLY",now());
+  // A row whose task is gone belongs to no team; whichever team sees it first drops it in reconcile().
+  var due=db.queryForList("SELECT j.task_id,j.attempts,j.assignee,j.adopted FROM jira_task_sync j LEFT JOIN sprint_task t ON t.id=j.task_id LEFT JOIN sprint s ON s.id=t.sprint_id"
+    +" WHERE j.state='PENDING' AND (j.next_attempt_at IS NULL OR j.next_attempt_at<=?) AND (s.tenant_id=? OR t.id IS NULL) ORDER BY j.updated_at FETCH FIRST 1 ROWS ONLY",now(),Tenant.id());
   if(due.isEmpty())return false;
   var row=due.getFirst();
   String taskId=String.valueOf(row.get("TASK_ID"));
@@ -82,10 +85,10 @@ public class JiraAssignmentService {
  private boolean reconcile(JiraConfigStore.Config config,String taskId,String lastAssignee,boolean adopted,int attempts){
   var tasks=db.queryForList("""
     SELECT t.title,t.task_category,t.status,b.priority,s.status sprint_status,l.jira_issue_key,l.state link_state
-    FROM sprint_task t JOIN sprint s ON s.id=t.sprint_id
+    FROM sprint_task t JOIN sprint s ON s.id=t.sprint_id AND s.tenant_id=?
     JOIN backlog_item b ON b.id=t.backlog_id
     LEFT JOIN jira_issue_link l ON l.local_kind='backlog' AND l.local_id=t.backlog_id
-    WHERE t.id=?""",taskId);
+    WHERE t.id=?""",Tenant.id(),taskId);
   // The task was removed from the sprint between the request and this pass.
   if(tasks.isEmpty()){db.update("DELETE FROM jira_task_sync WHERE task_id=?",taskId);return false;}
   var task=tasks.getFirst();
@@ -149,7 +152,7 @@ public class JiraAssignmentService {
    }
    // The record belongs to this person whether or not the planning page names them, because
    // routine work is often planned onto others while one person still has to account for it.
-   var keeper=db.queryForList("SELECT id,name,jira_username FROM member WHERE LOWER(jira_username)=?",only.toLowerCase(Locale.ROOT));
+   var keeper=db.queryForList("SELECT id,name,jira_username FROM member WHERE tenant_id=? AND LOWER(jira_username)=?",Tenant.id(),only.toLowerCase(Locale.ROOT));
    if(keeper.isEmpty()){
     done(taskId,join(note,"bauSubtaskUsername ("+only+") hiçbir üyenin Jira kullanıcı adıyla eşleşmiyor; alt görev açılmadı."));
     return false;
@@ -393,7 +396,7 @@ public class JiraAssignmentService {
  private void audit(String taskId,String action,Map<String,Object> detail){
   try{
    var details=new LinkedHashMap<String,Object>(detail);details.put("actor","system");
-   db.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json) VALUES(?,?,?,?,?)",Timestamp.from(clock.instant()),"jira",taskId,action,mapper.writeValueAsString(details));
+   db.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json,tenant_id) VALUES(?,?,?,?,?,?)",Timestamp.from(clock.instant()),"jira",taskId,action,mapper.writeValueAsString(details),Tenant.present()?Tenant.id():null);
   }catch(Exception ignored){/* an audit gap must not undo a successful send */}
  }
  private static String cut(String text){return text==null?"":text.length()>900?text.substring(0,900):text;}

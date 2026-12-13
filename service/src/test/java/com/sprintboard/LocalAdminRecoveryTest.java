@@ -16,11 +16,11 @@ class LocalAdminRecoveryTest {
   Path fixture() throws Exception {
     Path base=directory.resolve("fixture");
     try(var c=DriverManager.getConnection("jdbc:h2:file:"+base,"sa","")) {
-      c.createStatement().execute("CREATE TABLE app_user(username VARCHAR PRIMARY KEY,password_hash VARCHAR,role VARCHAR,active BOOLEAN,session_version BIGINT)");
-      c.createStatement().execute("CREATE TABLE audit_event(occurred_at TIMESTAMP,entity_type VARCHAR,entity_id VARCHAR,action VARCHAR,detail_json VARCHAR)");
+      c.createStatement().execute("CREATE TABLE app_user(username VARCHAR PRIMARY KEY,password_hash VARCHAR,role VARCHAR,active BOOLEAN,session_version BIGINT,must_change_password BOOLEAN DEFAULT FALSE)");
+      c.createStatement().execute("CREATE TABLE audit_event(occurred_at TIMESTAMP,entity_type VARCHAR,entity_id VARCHAR,action VARCHAR,detail_json VARCHAR,tenant_id INTEGER)");
       c.createStatement().execute("CREATE TABLE product(payload VARCHAR)");
       c.createStatement().execute("INSERT INTO product VALUES('unchanged')");
-      try(var insert=c.prepareStatement("INSERT INTO app_user VALUES(?,?,?,TRUE,0)")) {
+      try(var insert=c.prepareStatement("INSERT INTO app_user(username,password_hash,role,active,session_version) VALUES(?,?,?,TRUE,0)")) {
         for(String name:new String[]{"admin","viewer"}){insert.setString(1,name);insert.setString(2,encoder.encode(oldPassword));insert.setString(3,name.equals("admin")?"ADMIN":"USER");insert.executeUpdate();}
       }
     }

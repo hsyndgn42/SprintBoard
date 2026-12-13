@@ -39,7 +39,7 @@ class LoginSecurityTest {
   @BeforeEach void setup(){
     jdbc.update("DELETE FROM login_throttle");jdbc.update("DELETE FROM audit_event WHERE entity_type='authentication'");jdbc.update("DELETE FROM app_user");
     clock.now=Instant.parse("2026-09-20T10:00:00Z");
-    accounts.setupAdmin(Map.of("username","admin","password",password));
+    TestAccounts.teamAdmin(jdbc, password);
     accounts.createUser(Map.of("username","viewer","password",password));
   }
   void failure(String name) throws Exception {

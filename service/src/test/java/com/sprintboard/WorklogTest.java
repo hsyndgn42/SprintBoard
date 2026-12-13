@@ -47,7 +47,7 @@ class WorklogTest {
     task("c", "C işi", "DEV", null, "todo", 4, null);
     db.update("INSERT INTO non_working_day(id,day_date,title,member_id) VALUES('wl-holiday',DATE '2026-11-05','Tatil',NULL)");
     db.update("INSERT INTO leave_record(id,member_id,sprint_id,days,precision_label,status,start_on,end_on) VALUES('wl-leave','wl-member','wl-sprint',1,'EXACT','APPROVED',DATE '2026-11-12',DATE '2026-11-12')");
-    mvc.perform(post("/api/auth/setup").with(csrf()).contentType(MediaType.APPLICATION_JSON).content(json(Map.of("username","admin","password",PASS)))).andExpect(status().isCreated());
+    TestAccounts.teamAdmin(db, PASS);
     var admin = login("admin");
     mvc.perform(body(post("/api/admin/users"), admin, Map.of("username","ali","password",PASS))).andExpect(status().isCreated());
     mvc.perform(body(put("/api/admin/users/ali/member"), admin, Map.of("memberId","wl-member"))).andExpect(status().isOk());

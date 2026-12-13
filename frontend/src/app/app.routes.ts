@@ -22,5 +22,6 @@ export const routes: Routes = [
   // Settings owns editable forms, so in-app navigation away from it gets
   // the same confirmation as closing the tab.
   { path: 'settings', loadComponent: () => import('./pages/insights.component').then(m => m.SettingsComponent), canDeactivate: [unsavedChangesGuard] },
+  { path: 'teams', loadComponent: () => import('./pages/teams.component').then(m => m.TeamsComponent) },
   { path: '**', redirectTo: 'overview' },
 ];

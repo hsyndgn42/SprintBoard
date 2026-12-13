@@ -40,9 +40,9 @@ public class JiraConfigStore {
   public Config(String baseUrl,String projectKey,String boardId,String defectJql,String fieldDefaults,boolean enabled,int version,boolean patConfigured){this(baseUrl,projectKey,boardId,defectJql,fieldDefaults,enabled,version,patConfigured,false,"",DEFAULT_PROD_DEFECT_JQL);}
  }
 
- public Config load(){return RequestMemo.get("jira:cfg",this::read);}
+ public Config load(){return RequestMemo.get("jira:cfg:"+Tenant.id(),this::read);}
  private Config read(){
-  var rows=db.query("SELECT * FROM jira_config WHERE id=1",(r,n)->new Config(trimUrl(r.getString("base_url")),r.getString("project_key"),r.getString("board_id"),r.getString("defect_jql"),r.getString("field_defaults"),r.getBoolean("enabled"),r.getInt("version"),!Objects.toString(r.getString("pat_secret"),"").isBlank(),r.getBoolean("defect_import_enabled"),Objects.toString(r.getString("defect_assignee"),""),Objects.toString(r.getString("prod_defect_jql"),"")));
+  var rows=db.query("SELECT * FROM jira_config WHERE id=?",(r,n)->new Config(trimUrl(r.getString("base_url")),r.getString("project_key"),r.getString("board_id"),r.getString("defect_jql"),r.getString("field_defaults"),r.getBoolean("enabled"),r.getInt("version"),!Objects.toString(r.getString("pat_secret"),"").isBlank(),r.getBoolean("defect_import_enabled"),Objects.toString(r.getString("defect_assignee"),""),Objects.toString(r.getString("prod_defect_jql"),"")),Tenant.id());
   return rows.isEmpty()?new Config("","","",DEFAULT_DEFECT_JQL,DEFAULT_FIELDS,false,0,false):rows.getFirst();
  }
 
@@ -54,7 +54,7 @@ public class JiraConfigStore {
  }
 
  public String token(){
-  var rows=db.query("SELECT pat_secret FROM jira_config WHERE id=1",(r,n)->r.getString("pat_secret"));
+  var rows=db.query("SELECT pat_secret FROM jira_config WHERE id=?",(r,n)->r.getString("pat_secret"),Tenant.id());
   if(rows.isEmpty()||rows.getFirst().isBlank())throw new IllegalArgumentException("Jira kişisel erişim tokenı girilmemiş.");
   return vault.decrypt(rows.getFirst());
  }
@@ -71,14 +71,14 @@ public class JiraConfigStore {
   String fields=c.fieldDefaults()==null||c.fieldDefaults().isBlank()?DEFAULT_FIELDS:c.fieldDefaults();
   if(c.version()==0){
    if(c.enabled()&&pat.isBlank())throw new IllegalArgumentException("Entegrasyonu açmadan önce bir token girilmeli.");
-   try{db.update("INSERT INTO jira_config(id,base_url,project_key,board_id,pat_secret,defect_jql,field_defaults,enabled,version,defect_import_enabled,defect_assignee,prod_defect_jql) VALUES(1,?,?,?,?,?,?,?,1,?,?,?)",baseUrl,project,c.boardId().trim(),vault.encrypt(pat),jql,fields,c.enabled(),c.defectImportEnabled(),assignee,prodJql);}
+   try{db.update("INSERT INTO jira_config(id,base_url,project_key,board_id,pat_secret,defect_jql,field_defaults,enabled,version,defect_import_enabled,defect_assignee,prod_defect_jql) VALUES(?,?,?,?,?,?,?,?,1,?,?,?)",Tenant.id(),baseUrl,project,c.boardId().trim(),vault.encrypt(pat),jql,fields,c.enabled(),c.defectImportEnabled(),assignee,prodJql);}
    catch(org.springframework.dao.DuplicateKeyException e){throw new IllegalArgumentException("Jira ayarları değişti; sayfayı yenileyin.");}
    return 1;
   }
   // An empty token means "leave it as it is"; the form never receives the stored value back.
   int updated=pat.isBlank()
-   ?db.update("UPDATE jira_config SET base_url=?,project_key=?,board_id=?,defect_jql=?,field_defaults=?,enabled=?,defect_import_enabled=?,defect_assignee=?,prod_defect_jql=?,version=version+1 WHERE id=1 AND version=?",baseUrl,project,c.boardId().trim(),jql,fields,c.enabled(),c.defectImportEnabled(),assignee,prodJql,c.version())
-   :db.update("UPDATE jira_config SET base_url=?,project_key=?,board_id=?,pat_secret=?,defect_jql=?,field_defaults=?,enabled=?,defect_import_enabled=?,defect_assignee=?,prod_defect_jql=?,version=version+1 WHERE id=1 AND version=?",baseUrl,project,c.boardId().trim(),vault.encrypt(pat),jql,fields,c.enabled(),c.defectImportEnabled(),assignee,prodJql,c.version());
+   ?db.update("UPDATE jira_config SET base_url=?,project_key=?,board_id=?,defect_jql=?,field_defaults=?,enabled=?,defect_import_enabled=?,defect_assignee=?,prod_defect_jql=?,version=version+1 WHERE id=? AND version=?",baseUrl,project,c.boardId().trim(),jql,fields,c.enabled(),c.defectImportEnabled(),assignee,prodJql,Tenant.id(),c.version())
+   :db.update("UPDATE jira_config SET base_url=?,project_key=?,board_id=?,pat_secret=?,defect_jql=?,field_defaults=?,enabled=?,defect_import_enabled=?,defect_assignee=?,prod_defect_jql=?,version=version+1 WHERE id=? AND version=?",baseUrl,project,c.boardId().trim(),vault.encrypt(pat),jql,fields,c.enabled(),c.defectImportEnabled(),assignee,prodJql,Tenant.id(),c.version());
   if(updated!=1)throw new IllegalArgumentException("Jira ayarları değişti; sayfayı yenileyin.");
   if(c.enabled()&&pat.isBlank()&&!load().patConfigured())throw new IllegalArgumentException("Entegrasyonu açmadan önce bir token girilmeli.");
   return c.version()+1;
@@ -89,8 +89,8 @@ public class JiraConfigStore {
   var c=load();
   if(enabled&&(!c.enabled()||!c.patConfigured()))throw new IllegalArgumentException("Önce Jira entegrasyonunu tokenla açın.");
   if(enabled&&c.defectAssignee().isBlank())throw new IllegalArgumentException("Önce Jira ayarlarında defect'lerin atandığı kullanıcıyı girin.");
-  db.update("UPDATE jira_config SET defect_import_enabled=?,version=version+1 WHERE id=1",enabled);
+  db.update("UPDATE jira_config SET defect_import_enabled=?,version=version+1 WHERE id=?",enabled,Tenant.id());
  }
 
- public void forget(){db.update("UPDATE jira_config SET pat_secret='',enabled=false,version=version+1 WHERE id=1");}
+ public void forget(){db.update("UPDATE jira_config SET pat_secret='',enabled=false,version=version+1 WHERE id=?",Tenant.id());}
 }

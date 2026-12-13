@@ -563,6 +563,11 @@
  /* app/pages/subtype-settings.component.ts */
  html[data-theme="dark"][data-theme][data-theme] app-subtype-settings .subtype-row-setting{border-bottom:1px solid #364155}
  html[data-theme="dark"][data-theme][data-theme][data-theme] app-subtype-settings .subtype-row-setting small{color:#a5b0be}
+ /* app/pages/teams.component.ts */
+ html[data-theme="dark"][data-theme][data-theme] app-teams .data-table{border-collapse:collapse}
+ html[data-theme="dark"][data-theme][data-theme][data-theme] app-teams .data-table th,html[data-theme="dark"][data-theme][data-theme][data-theme] app-teams .data-table td{border-bottom:1px solid #364155}
+ html[data-theme="dark"][data-theme][data-theme][data-theme] app-teams .data-table small{color:#a4b0bf}
+ html[data-theme="dark"][data-theme][data-theme][data-theme] app-teams tr.muted td{color:#b3bcca}
  /* app/pages/work-settings.component.ts */
  html[data-theme="dark"][data-theme][data-theme] app-work-settings fieldset{border:1px solid #314f72;border-radius:10px}
  /* app/pages/worklog.component.ts */

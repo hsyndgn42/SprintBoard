@@ -40,7 +40,7 @@ public class BacklogRequestService {
   }
   private String roadmap(Map<String, ?> input) {
     String value = text(input, "roadmapId");
-    if (!value.isBlank() && db.queryForObject("SELECT COUNT(*) FROM roadmap_item WHERE id=?", Integer.class, value) != 1)
+    if (!value.isBlank() && db.queryForObject("SELECT COUNT(*) FROM roadmap_item WHERE id=? AND tenant_id=?", Integer.class, value, Tenant.id()) != 1)
       throw new IllegalArgumentException("Roadmap hedefi bulunamadı.");
     return value;
   }
@@ -50,22 +50,22 @@ public class BacklogRequestService {
     try { UUID.fromString(id); } catch (Exception e) { throw new IllegalArgumentException("Talep anahtarı geçersiz."); }
     String title = bounded(input, "title", "Başlık", 300), description = bounded(input, "description", "Açıklama", 8000), category = category(input), roadmap = roadmap(input);
     String actor = TaskActivity.actor();
-    var existing = db.queryForList("SELECT requester,title FROM backlog_request WHERE id=?", id);
+    var existing = db.queryForList("SELECT requester,title FROM backlog_request WHERE id=? AND tenant_id=?", id, Tenant.id());
     if (!existing.isEmpty()) {
       // A retried submit returns the stored request instead of creating a duplicate.
       var row = existing.getFirst();
       if (!actor.equals(row.get("REQUESTER")) || !title.equals(row.get("TITLE"))) throw new IllegalArgumentException("Talep anahtarı başka bir kayıt için kullanılmış.");
       return Map.of("id", id);
     }
-    db.update("INSERT INTO backlog_request(id,requester,title,description,task_category,roadmap_id,created_at,status) VALUES(?,?,?,?,?,?,?,'PENDING')",
-        id, actor, title, description, category, roadmap.isBlank() ? null : roadmap, Instant.now().toString());
+    db.update("INSERT INTO backlog_request(id,requester,title,description,task_category,roadmap_id,created_at,status,tenant_id) VALUES(?,?,?,?,?,?,?,'PENDING',?)",
+        id, actor, title, description, category, roadmap.isBlank() ? null : roadmap, Instant.now().toString(), Tenant.id());
     audit(id, "REQUESTED", Map.of("title", title, "taskCategory", category));
     return Map.of("id", id);
   }
 
   public Map<String, Object> list(String filter, int page) {
     if (!Set.of("PENDING", "APPROVED", "REJECTED", "ALL").contains(filter) || page < 0 || page > 100000) throw new IllegalArgumentException("Geçersiz talep filtresi.");
-    var where = new ArrayList<String>(); var args = new ArrayList<Object>();
+    var where = new ArrayList<String>(List.of("r.tenant_id=?")); var args = new ArrayList<Object>(List.of(Tenant.id()));
     if (!filter.equals("ALL")) { where.add("r.status=?"); args.add(filter); }
     // Users only follow their own requests; the admin queue shows everyone's.
     if (!admin()) { where.add("r.requester=?"); args.add(TaskActivity.actor()); }
@@ -79,14 +79,14 @@ public class BacklogRequestService {
       return out;
     }, pageArgs.toArray());
     int total = db.queryForObject("SELECT COUNT(*) FROM backlog_request r" + clause, Integer.class, args.toArray());
-    int pending = admin() ? db.queryForObject("SELECT COUNT(*) FROM backlog_request WHERE status='PENDING'", Integer.class)
-        : db.queryForObject("SELECT COUNT(*) FROM backlog_request WHERE status='PENDING' AND requester=?", Integer.class, TaskActivity.actor());
+    int pending = admin() ? db.queryForObject("SELECT COUNT(*) FROM backlog_request WHERE status='PENDING' AND tenant_id=?", Integer.class, Tenant.id())
+        : db.queryForObject("SELECT COUNT(*) FROM backlog_request WHERE status='PENDING' AND requester=? AND tenant_id=?", Integer.class, TaskActivity.actor(), Tenant.id());
     return Map.of("items", items, "total", total, "pending", pending);
   }
 
   @Transactional public Map<String, Object> decide(String id, Map<String, Object> input) {
     if (!admin()) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Yönetici yetkisi gerekli.");
-    var rows = db.queryForList("SELECT status FROM backlog_request WHERE id=? FOR UPDATE", id);
+    var rows = db.queryForList("SELECT status FROM backlog_request WHERE id=? AND tenant_id=? FOR UPDATE", id, Tenant.id());
     if (rows.isEmpty()) throw new IllegalArgumentException("Talep bulunamadı.");
     if (!"PENDING".equals(rows.getFirst().get("STATUS"))) throw new IllegalArgumentException("Bu talep zaten sonuçlandırılmış; listeyi yenileyin.");
     String action = text(input, "action"), note = text(input, "note"), backlog = "";
@@ -112,7 +112,7 @@ public class BacklogRequestService {
   private void audit(String id, String action, Map<String, ?> details) {
     var detail = new LinkedHashMap<String, Object>(details); detail.put("actor", TaskActivity.actor());
     try {
-      db.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json) VALUES(CURRENT_TIMESTAMP,'backlog-request',?,?,?)", id, action, mapper.writeValueAsString(detail));
+      db.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json,tenant_id) VALUES(CURRENT_TIMESTAMP,'backlog-request',?,?,?,?)", id, action, mapper.writeValueAsString(detail), Tenant.id());
     } catch (com.fasterxml.jackson.core.JsonProcessingException e) { throw new IllegalStateException("İşlem günlüğü kaydedilemedi.", e); }
   }
 

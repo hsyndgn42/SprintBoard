@@ -26,7 +26,7 @@ public class ConfluenceBacklogService {
 
  public Map<String,Object> status(){
   var c=configs.load();var out=new LinkedHashMap<String,Object>();out.put("enabled",c.enabled());out.put("configured",!c.backlogPageId().isBlank()&&c.patConfigured());out.put("pageId",c.backlogPageId());out.put("pageUrl",pageUrl(c));
-  var last=db.query("SELECT published_at,item_count,scope_label FROM confluence_backlog_publish WHERE id=1 AND base_url=? AND page_id=?",(rs,n)->Map.<String,Object>of("publishedAt",rs.getString(1),"itemCount",rs.getInt(2),"scope",rs.getString(3)),c.baseUrl(),c.backlogPageId());
+  var last=db.query("SELECT published_at,item_count,scope_label FROM confluence_backlog_publish WHERE id=? AND base_url=? AND page_id=?",(rs,n)->Map.<String,Object>of("publishedAt",rs.getString(1),"itemCount",rs.getInt(2),"scope",rs.getString(3)),Tenant.id(),c.baseUrl(),c.backlogPageId());
   out.put("lastPublish",last.isEmpty()?null:last.getFirst());return out;
  }
  @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
@@ -38,7 +38,7 @@ public class ConfluenceBacklogService {
   Instant at;try{at=Instant.parse(text(input,"generatedAt"));}catch(Exception e){throw new IllegalArgumentException("Göndermeden önce önizlemeyi açın.");}
   if(at.isBefore(clock.instant().minusSeconds(900))||at.isAfter(clock.instant().plusSeconds(30)))throw new IllegalArgumentException("Önizlemenin süresi doldu; yeniden açın.");
   // Prevent a settings change or a second publish from switching the destination during the write.
-  db.queryForList("SELECT id FROM confluence_config WHERE id=1 FOR UPDATE");
+  db.queryForList("SELECT id FROM confluence_config WHERE id=? FOR UPDATE",Tenant.id());
   var c=configured();var p=build(selection(input),c,at);
   if(!MessageDigest.isEqual(p.fingerprint().getBytes(StandardCharsets.UTF_8),text(input,"fingerprint").getBytes(StandardCharsets.UTF_8)))throw new IllegalArgumentException("İşler, ayarlar veya wiki sayfası değişmiş. Önizlemeyi yenileyin.");
   String body=storage(p);if(body.getBytes(StandardCharsets.UTF_8).length>3_500_000)throw new IllegalArgumentException("Wiki içeriği çok büyük. Backlog filtrelerini daraltın.");
@@ -48,8 +48,8 @@ public class ConfluenceBacklogService {
   var result=transport.put(c.baseUrl(),configs.token(),"/rest/api/content/"+p.pageId(),payload);
   if(!p.pageId().equals(result.path("id").asText())||result.path("version").path("number").asInt()!=p.pageVersion()+1)throw new IllegalStateException("Wiki gönderim sonucu doğrulanamadı. Yeniden göndermeden önce wiki sayfasını kontrol edin.");
   String sentAt=clock.instant().toString(),actor=TaskActivity.actor();
-  Sql.upsert(db,"confluence_backlog_publish","id","base_url,page_id,page_version,published_at,published_by,item_count,scope_label",1,c.baseUrl(),p.pageId(),p.pageVersion()+1,sentAt,actor,p.rows().size(),p.scope());
-  try{db.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json) VALUES(CURRENT_TIMESTAMP,'confluence','backlog','backlog-published',?)",mapper.writeValueAsString(Map.of("actor",actor,"pageId",p.pageId(),"pageVersion",p.pageVersion()+1,"itemCount",p.rows().size(),"scope",p.scope())));}catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException(e);}
+  Sql.upsert(db,"confluence_backlog_publish","id","base_url,page_id,page_version,published_at,published_by,item_count,scope_label",Tenant.id(),c.baseUrl(),p.pageId(),p.pageVersion()+1,sentAt,actor,p.rows().size(),p.scope());
+  try{db.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json,tenant_id) VALUES(CURRENT_TIMESTAMP,'confluence','backlog','backlog-published',?,?)",mapper.writeValueAsString(Map.of("actor",actor,"pageId",p.pageId(),"pageVersion",p.pageVersion()+1,"itemCount",p.rows().size(),"scope",p.scope())),Tenant.id());}catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException(e);}
   return Map.of("pageId",p.pageId(),"pageUrl",p.pageUrl(),"pageVersion",p.pageVersion()+1,"publishedAt",sentAt,"itemCount",p.rows().size());
  }
  private Selection selection(Map<String,Object> input){
@@ -62,6 +62,7 @@ public class ConfluenceBacklogService {
  private ConfluenceConfigStore.Config configured(){
   var c=configs.load();if(!c.enabled())throw new IllegalArgumentException("Confluence entegrasyonu kapalı. Ayarlar’dan açın.");
   if(!c.backlogPageId().matches("[1-9][0-9]{0,17}")||!c.patConfigured())throw new IllegalArgumentException("Ayarlar → Confluence bölümüne Backlog sayfa ID’si ve token girin.");
+  // Deliberately global: a wiki page that holds any team's sprint plan must not be overwritten as a backlog page.
   if(c.backlogPageId().equals(c.parentPageId())||db.queryForObject("SELECT COUNT(*) FROM confluence_page_link WHERE page_id=?",Integer.class,c.backlogPageId())>0)throw new IllegalArgumentException("Bu sayfa sprint planları için kullanılıyor. Backlog için ayrı bir wiki sayfası seçin.");
   return c;
  }

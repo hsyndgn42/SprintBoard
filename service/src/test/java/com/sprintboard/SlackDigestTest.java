@@ -17,7 +17,8 @@ class SlackDigestTest {
  TestClock clock;
  @BeforeEach void setup(){
   var ds=new DriverManagerDataSource("jdbc:h2:mem:digest"+UUID.randomUUID()+";DB_CLOSE_DELAY=-1","sa","");new ResourceDatabasePopulator(new ClassPathResource("db/migration/V41__slack_sprint_digest.sql")).execute(ds);db=new JdbcTemplate(ds);
-  db.execute("CREATE TABLE audit_event(occurred_at TIMESTAMP,entity_type VARCHAR,entity_id VARCHAR,action VARCHAR,detail_json CLOB)");
+  db.execute("CREATE TABLE audit_event(occurred_at TIMESTAMP,entity_type VARCHAR,entity_id VARCHAR,action VARCHAR,detail_json CLOB,tenant_id INTEGER)");
+  db.execute("ALTER TABLE slack_digest_run ADD COLUMN tenant_id INTEGER DEFAULT 1 NOT NULL");
   slack=mock(SlackTransport.class);secrets=mock(SlackConfigStore.class);snapshots=mock(SprintDigestSnapshot.class);clock=new TestClock();
   when(secrets.load(anyString(),anyString())).thenReturn(new SlackConfigStore.Config("T123456","CDEFECT", "","encrypted","",false,1));when(secrets.decrypt("encrypted")).thenReturn("fake-bot");
   when(snapshots.build(any(),any())).thenAnswer(a->new SprintDigestSnapshot.Snapshot(a.getArgument(0)==null?"active":a.getArgument(0),"Sprint 16",16,"Snapshot","<html>Review</html>"));

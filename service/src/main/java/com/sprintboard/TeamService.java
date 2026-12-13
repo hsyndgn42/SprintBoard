@@ -37,7 +37,8 @@ public class TeamService {
   }
 
   public Map<String, Object> current() {
-    return jdbc.queryForMap("SELECT id,code,name,active FROM team WHERE id=?", Tenant.id());
+    return jdbc.queryForObject("SELECT id,code,name,active FROM team WHERE id=?", (rs, row) -> Map.<String, Object>of(
+        "id", rs.getInt("id"), "code", rs.getString("code"), "name", rs.getString("name"), "active", rs.getBoolean("active")), Tenant.id());
   }
 
   public List<Map<String, Object>> list() {
@@ -82,9 +83,26 @@ public class TeamService {
     Tenant.run(id, () -> {
       jdbc.update("INSERT INTO product_setting(tenant_id,setting_key,setting_value) VALUES (?,'team_name',?)", id, name);
       jdbc.update("INSERT INTO product_setting(tenant_id,setting_key,setting_value) VALUES (?,'workspace_initialized','true')", id);
+      // Settings code locks this row and team backups require it, as in the original installation.
+      jdbc.update("INSERT INTO product_setting(tenant_id,setting_key,setting_value) VALUES (?,'estimation_mode','SIZE_AND_HOURS')", id);
+      seedBauTemplates(id);
       accounts.audit(po, "ADMIN_CREATED");
     });
     return Map.of("id", id, "code", code, "name", name, "po", po);
+  }
+
+  /**
+   * Sprint planning adds one task per active BAU template, and leave capacity hangs on the LEAVE one, so a new
+   * team gets the same defaults the original team started with. Template ids are global keys, hence the suffix.
+   */
+  private void seedBauTemplates(int team) {
+    Object[][] defaults = {
+        {"leave", "On Leave", "LEAVE", "LEAVE", 0, 10}, {"meeting", "Team Meeting", "MEETING", "CORE", 2, 20},
+        {"support", "Team Support", "SUPPORT", "CORE", 2, 30}, {"training", "Training", "TRAINING", "MANUAL", 0, 40},
+        {"defect-support", "Defect Support", "DEFECT_SUPPORT", "MANUAL", 0, 50}};
+    for (Object[] row : defaults)
+      jdbc.update("INSERT INTO bau_template(id,title,work_kind,\"MODE\",days_per_member,active,sort_order,tenant_id) VALUES (?,?,?,?,?,true,?,?)",
+          "bau-" + row[0] + "-t" + team, row[1], row[2], row[3], row[4], row[5], team);
   }
 
   @Transactional

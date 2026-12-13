@@ -17,7 +17,7 @@ public class BacklogHistoryService {
   @Transactional(readOnly=true,isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
   @SuppressWarnings("unchecked")
   public Map<String,Object> read(String id){
-    var all=db.queryForList("SELECT id,title,state,repeat_of_id,created_at FROM backlog_item ORDER BY created_at,id");
+    var all=db.queryForList("SELECT id,title,state,repeat_of_id,created_at FROM backlog_item WHERE tenant_id=? ORDER BY created_at,id",Tenant.id());
     var byId=new LinkedHashMap<String,Map<String,Object>>();for(var r:all)byId.put(r.get("ID").toString(),r);
     if(!byId.containsKey(id))return null;
     var children=new HashMap<String,List<String>>();
@@ -29,16 +29,16 @@ public class BacklogHistoryService {
       queue.addAll(children.getOrDefault(next,List.of()));
     }
     var attempts=new LinkedHashMap<String,Map<String,Object>>();
-    for(var row:db.queryForList("SELECT id,backlog_id,sprint_id FROM sprint_task")){
+    for(var row:db.queryForList("SELECT t.id,t.backlog_id,t.sprint_id FROM sprint_task t JOIN sprint s ON s.id=t.sprint_id WHERE s.tenant_id=?",Tenant.id())){
       if(family.contains(row.get("BACKLOG_ID")))attempts.put(row.get("ID").toString(),map("taskId",row.get("ID"),"backlogId",row.get("BACKLOG_ID"),"sprintId",row.get("SPRINT_ID"),"removed",false));
     }
     // Removed tasks no longer exist in sprint_task; use durable identity, never title matching.
-    for(var row:db.query("SELECT sprint_id,action,task_json FROM sprint_scope_event ORDER BY occurred_at,sequence_no",(rs,n)->map("sprint",rs.getString(1),"action",rs.getString(2),"task",rs.getString(3)))){
+    for(var row:db.query("SELECT e.sprint_id,e.action,e.task_json FROM sprint_scope_event e JOIN sprint s ON s.id=e.sprint_id WHERE s.tenant_id=? ORDER BY e.occurred_at,e.sequence_no",(rs,n)->map("sprint",rs.getString(1),"action",rs.getString(2),"task",rs.getString(3)),Tenant.id())){
       var t=json(row.get("task"));if(!family.contains(t.path("backlogId").asText()))continue;
       String taskId=t.path("id").asText();var a=attempts.computeIfAbsent(taskId,k->map("taskId",k,"backlogId",t.path("backlogId").asText(),"sprintId",row.get("sprint"),"removed",false));
       if("REMOVED".equals(row.get("action"))){a.put("removed",true);a.put("statusNote",t.path("statusNote").asText());}
     }
-    var activities=db.query("SELECT * FROM task_activity ORDER BY occurred_at,id",(rs,n)->map("id",rs.getString("id"),"taskId",rs.getString("task_id"),"sprintId",rs.getString("sprint_id"),"date",rs.getString("entry_date"),"at",rs.getString("occurred_at"),"actor",rs.getString("member_name"),"kind",rs.getString("kind"),"message",rs.getString("message"),"detail",rs.getString("detail_json")));
+    var activities=db.query("SELECT a.* FROM task_activity a JOIN sprint s ON s.id=a.sprint_id WHERE s.tenant_id=? ORDER BY a.occurred_at,a.id",(rs,n)->map("id",rs.getString("id"),"taskId",rs.getString("task_id"),"sprintId",rs.getString("sprint_id"),"date",rs.getString("entry_date"),"at",rs.getString("occurred_at"),"actor",rs.getString("member_name"),"kind",rs.getString("kind"),"message",rs.getString("message"),"detail",rs.getString("detail_json")),Tenant.id());
     for(var event:activities){
       var detail=json(event.get("detail"));
       if("added-to-sprint".equals(event.get("kind"))&&family.contains(detail.path("backlogId").asText())){

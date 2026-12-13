@@ -24,7 +24,8 @@ Kapsam dışı (sonraki aşama): ekipler arası toplu rapor/portföy görünüm�
 
 | Konu | Karar |
 |---|---|
-| Model | Tek uygulama, tek veritabanı; ekibe ait verilerde `team_id` kolonu |
+| Model | Tek uygulama, tek veritabanı; ekibe ait verilerde `tenant_id` kolonu |
+| Kolon adı | `tenant_id`: Slack tablolarında `team_id` zaten Slack çalışma alanını tuttuğu için karışmasın diye |
 | Kullanıcı | Her kullanıcı tek bir ekibe bağlı. İki ekipte çalışan kişiye iki ayrı kullanıcı verilir (ör. `ali.vibe`, `ali.payment`). Kullanıcı adı sistem genelinde tekil kalır. |
 | Ekip üyesi (`member`) | Ekibe ait. Aynı kişi iki ekipte iki ayrı üye olarak tanımlanır; kapasite, izin, mesai her ekipte ayrı tutulur. |
 | Roller | `SUPER_ADMIN` (tüm ekipler, ekip ve PO yönetimi), `ADMIN` = ekibin PO’su (bugünkü admin yetkileri, yalnız kendi ekibinde), `USER`, `TEST` (bugünkü gibi, yalnız kendi ekibinde) |
@@ -51,11 +52,11 @@ team(id, code, name, active, created_at, created_by)
   code: kısa ve tekil (ör. VIBE, PAYMENT, NEXT)
 ```
 
-`app_user`'a `team_id` eklenir (süper admin için NULL). Rol listesine `SUPER_ADMIN` eklenir.
+`app_user`'a `tenant_id` eklenir (süper admin için NULL). Rol listesine `SUPER_ADMIN` eklenir.
 
 ### 4.2 Hangi tablo nasıl ekibe bağlanır
 
-**Kök tablolara doğrudan `team_id` eklenir** (NOT NULL, `team` FK, indeksli):
+**Kök tablolara doğrudan `tenant_id` eklenir** (NOT NULL, `team` FK, indeksli):
 
 | Alan | Tablolar |
 |---|---|
@@ -65,7 +66,7 @@ team(id, code, name, active, created_at, created_by)
 | Ayarlar | `product_setting` (çalışma takvimi vb.) |
 | Kayıt | `audit_event` (NULL olabilir: sistem/süper admin işlemleri) |
 
-**Tek satırlık ayar tabloları ekip başına bir satır olur** (`id=1` yerine anahtar `team_id`):
+**Tek satırlık ayar tabloları ekip başına bir satır olur** (`id=1` yerine anahtar `tenant_id`):
 `jira_config`, `slack_config`, `slack_digest_config`, `slack_weekly_config`, `confluence_config`, `confluence_backlog_publish`, `retro_board`.
 
 **Alt tablolar ekibi ebeveyninden alır** (kolon eklenmez; erişim ebeveyn üzerinden doğrulanır):
@@ -81,9 +82,9 @@ team(id, code, name, active, created_at, created_by)
 
 **Ortak kalanlar** (yalnız süper admin değiştirir): `task_subtype` (alt tür kataloğu), `login_throttle`.
 
-**`non_working_day`** üç tür kayıt tutar; `team_id` kolonu NULL olabilir:
+**`non_working_day`** üç tür kayıt tutar; `tenant_id` kolonu NULL olabilir:
 
-| `team_id` | `member_id` | Anlamı | Kim yönetir |
+| `tenant_id` | `member_id` | Anlamı | Kim yönetir |
 |---|---|---|---|
 | NULL | NULL | Resmi tatil, bütün ekipler için | Süper admin |
 | dolu | NULL | Ekibe özel çalışılmayan gün | Ekibin PO’su |
@@ -91,21 +92,21 @@ team(id, code, name, active, created_at, created_by)
 
 Bir ekibin çalışılmayan günleri = resmi tatiller + o ekibin günleri.
 
-Sık sorgulanan alt tablolarda (ör. `sprint_task`) performans gerekirse `team_id` sonradan kopyalanabilir; ilk aşamada yapılmaz.
+Sık sorgulanan alt tablolarda (ör. `sprint_task`) performans gerekirse `tenant_id` sonradan kopyalanabilir; ilk aşamada yapılmaz.
 
 ### 4.3 Tekil kuralların değişmesi
 
 | Bugün | Yeni |
 |---|---|
-| `sprint(number)` | `sprint(team_id, number)` |
-| `jira_defect_inbox(jira_key)` | `jira_defect_inbox(team_id, jira_key)` |
-| `product_setting(key)` | `product_setting(team_id, key)` |
+| `sprint(number)` | `sprint(tenant_id, number)` |
+| `jira_defect_inbox(jira_key)` | `jira_defect_inbox(tenant_id, jira_key)` |
+| `product_setting(key)` | `product_setting(tenant_id, key)` |
 | `app_user(username)` | değişmez (sistem genelinde tekil); `admin` adı süper admine ayrılmıştır |
 
 ### 4.4 Geçiş (migration)
 
 1. `team` tablosu oluşturulur, `DEFAULT` kodlu “Varsayılan ekip” eklenir.
-2. Yeni `team_id` kolonları önce NULL’a izin verecek şekilde eklenir, bütün mevcut satırlar varsayılan ekibe bağlanır, sonra NOT NULL yapılır.
+2. Yeni `tenant_id` kolonları önce NULL’a izin verecek şekilde eklenir, bütün mevcut satırlar varsayılan ekibe bağlanır, sonra NOT NULL yapılır.
 3. Tek satırlık ayarların `id=1` satırı varsayılan ekibin satırı olur.
 4. Kullanıcılar:
    - `admin` adlı kullanıcı varsa `SUPER_ADMIN` yapılır, ekipten ayrılır ve **mevcut şifresi korunur** (canlıdaki şifre `admin`’e döndürülmez).
@@ -123,7 +124,7 @@ Kullanıcı açısından geçişten sonra hiçbir şey değişmez; ikinci ekip a
 
 - Her istekte ekip, oturumdaki kullanıcıdan belirlenir ve istek boyunca bir `TeamContext` içinde tutulur. Süper admin için oturumda seçili ekip kullanılır.
 - Servisler ekibi parametre olarak almaz, `TeamContext.current()` ile okur. Ekip belirlenemiyorsa istek reddedilir (sessizce bütün veriyi döndürmek yerine hata).
-- Listeleme sorguları `WHERE team_id = ?` ile süzülür.
+- Listeleme sorguları `WHERE tenant_id = ?` ile süzülür.
 - Kimlikle gelen işlemler (`/api/tasks/{id}` gibi) önce kaydın ekibini kök tablo üzerinden doğrular; başka ekibin kaydıysa 404 döner (kaydın varlığı da sızdırılmaz).
 - Yeni kayıtlar ekibi `TeamContext`’ten alır; istemciden gelen `teamId` yok sayılır.
 
@@ -159,7 +160,7 @@ PO yalnız kendi ekibine kullanıcı açabilir ve hiçbir kullanıcıyı `SUPER_
 
 - Süper admin: bütün sistemin yedeği ve geri yüklemesi (bugünkü JSON yedeği, ekip bilgileriyle).
 - PO: yalnız kendi ekibinin yedeğini alır ve geri yükler. Ekip yedeği ekibin bütün kayıtlarını (sprint, backlog, roadmap, üyeler, izin, mesai, retro, gelen kutuları, ekip ayarları, ekibe özel çalışılmayan günler) içerir; ortak tanımları ve diğer ekipleri içermez.
-- Ekip yedeğini geri yükleme yalnız o ekibin verisini değiştirir; başka ekibin yedeği bir ekibe yüklenemez (yedekteki ekip kodu doğrulanır). Yedekte ortak tanımlarda bulunmayan bir alt tür varsa geri yükleme durur ve eksik tanım listelenir.
+- Ekip yedeğini geri yükleme yalnız o ekibin verisini değiştirir; başka ekibin yedeği bir ekibe yüklenemez (yedekteki ekip kodu doğrulanır). Yedekte ortak tanımlarda bulunmayan bir alt tür varsa yalnız o kod eklenir; mevcut ortak tanımlar değiştirilmez. Ekip kodu olmayan eski (0.1.x) yedekler hangi ekipteyseniz ona yüklenir.
 - Ekip ayarlarındaki tokenlar yedekte de bugünkü gibi şifreli kalır.
 
 ## 6. Arayüz
@@ -173,7 +174,7 @@ PO yalnız kendi ekibine kullanıcı açabilir ve hiçbir kullanıcıyı `SUPER_
 ## 7. Güvenlik ve test
 
 - **İki ekipli entegrasyon testleri**: A ekibinin kullanıcıları B ekibinin sprint, backlog, roadmap, üye, izin, mesai, retro, gelen kutusu ve ayarlarını listeleyemez, açamaz, değiştiremez; kimlikle istendiğinde 404 alır.
-- **SQL tarama testi**: kök tablolara giden SQL’lerde `team_id` geçtiğini kontrol eden, bilinçli istisnaların listede tutulduğu bir test. Yeni yazılan sorgunun filtreyi unutmasını derleme aşamasında yakalar.
+- **SQL tarama testi**: kök tablolara giden SQL’lerde `tenant_id` geçtiğini kontrol eden, bilinçli istisnaların listede tutulduğu bir test. Yeni yazılan sorgunun filtreyi unutmasını derleme aşamasında yakalar.
 - Arka plan işleri için: iki ekipli kurulumda her ekibin işi kendi ayarıyla yaptığını doğrulayan testler.
 - Mevcut 324 test varsayılan ekip üzerinde değişmeden geçmeli.
 - Süper admin: `admin` / `admin` ile girişte şifre değiştirmeden başka API’ye erişilemediği; `admin` adının (büyük/küçük harf farkı gözetmeden) başka kullanıcıya verilemediği; canlıdaki mevcut `admin` şifresinin geçişte değişmediği.

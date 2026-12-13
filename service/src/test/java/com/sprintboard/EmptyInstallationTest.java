@@ -27,9 +27,10 @@ class EmptyInstallationTest {
   @Autowired WorkspaceService workspace;
 
   @Test void startsEmptyWithoutPrivateSeedAndStaysEmptyAfterRestart() throws Exception {
-    for(String table : new String[]{"member","member_photo","sprint","backlog_item","roadmap_item","leave_record","overtime_entry","app_user"}) {
+    for(String table : new String[]{"member","member_photo","sprint","backlog_item","roadmap_item","leave_record","overtime_entry"}) {
       assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM "+table,Integer.class),table);
     }
+    assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM app_user WHERE role<>'SUPER_ADMIN'",Integer.class));
     loader.run(new DefaultApplicationArguments());
     loader.run(new DefaultApplicationArguments());
     assertEquals(0,workspace.sprints().size());
@@ -41,15 +42,12 @@ class EmptyInstallationTest {
     assertEquals("",slack.status().get("channelId"));
     assertEquals("STOPPED",slack.status().get("state"));
     assertEquals("",db.queryForObject("SELECT channel_id FROM slack_digest_config WHERE id=1",String.class));
-    mvc.perform(get("/api/auth/session")).andExpect(status().isOk()).andExpect(jsonPath("$.setupRequired").value(true));
+    mvc.perform(get("/api/auth/session")).andExpect(status().isOk()).andExpect(jsonPath("$.setupRequired").value(false));
     mvc.perform(get("/api/team")).andExpect(status().isUnauthorized());
   }
 
-  @Test void firstAdminIsCreatedOnceAndMembersSurviveRepeatedStartup() throws Exception {
-    mvc.perform(post("/api/auth/setup").with(csrf()).contentType("application/json")
-      .content("{\"username\":\"installation.admin\",\"password\":\"Installation-Test-942!\"}")).andExpect(status().isCreated());
-    assertFalse(accounts.setupRequired());
-    assertThrows(IllegalStateException.class,()->accounts.setupAdmin(Map.of("username","another.admin","password","Installation-Test-942!")));
+  @Test void superAdminIsBootstrappedOnceAndMembersSurviveRepeatedStartup() throws Exception {
+    assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM app_user WHERE username='admin' AND role='SUPER_ADMIN' AND tenant_id IS NULL AND must_change_password=true",Integer.class));
     var member=workspace.createMember(Map.of("name","Installation member"));
     loader.run(new DefaultApplicationArguments());
     assertEquals(1,workspace.team().size());

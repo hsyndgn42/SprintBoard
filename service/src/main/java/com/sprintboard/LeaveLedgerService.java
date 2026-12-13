@@ -13,7 +13,7 @@ public class LeaveLedgerService {
   private static double n(Map<String,Object> r,String k){return r.get(k) instanceof Number v?v.doubleValue():Double.NaN;}
   private static double round(double n){return Math.round(n*100d)/100d;}
   public List<Map<String,Object>> balances(){
-    return j.queryForList("SELECT id,name FROM member ORDER BY name").stream().map(member->balance(member.get("ID").toString(),member.get("NAME").toString())).toList();
+    return j.queryForList("SELECT id,name FROM member WHERE tenant_id=? ORDER BY name",Tenant.id()).stream().map(member->balance(member.get("ID").toString(),member.get("NAME").toString())).toList();
   }
   private Map<String,Object> balance(String member,String name){
     var snapshots=j.queryForList("SELECT o.*,s.\"NUMBER\" sprint_number,s.name sprint_name FROM overtime_snapshot o JOIN sprint s ON s.id=o.sprint_id WHERE member_id=? ORDER BY s.\"NUMBER\",o.id",member);
@@ -42,9 +42,9 @@ public class LeaveLedgerService {
   public Map<String,Object> save(String id,Map<String,Object> input){return save(id,input,true);}
   private Map<String,Object> save(String id,Map<String,Object> input,boolean persist){
     String member=text(input,"memberId"),sprint=text(input,"sprintId"),kind=text(input,"leaveType");
-    var s=j.queryForList("SELECT * FROM sprint WHERE id=? FOR UPDATE",sprint);if(s.isEmpty())throw new IllegalArgumentException("Sprint bulunamadı.");
-    if(j.queryForList("SELECT id FROM member WHERE id=? FOR UPDATE",member).isEmpty())throw new IllegalArgumentException("Üye bulunamadı.");
-    var oldRows=id==null?List.<Map<String,Object>>of():j.queryForList("SELECT * FROM leave_record WHERE id=?",id);
+    var s=j.queryForList("SELECT * FROM sprint WHERE id=? AND tenant_id=? FOR UPDATE",sprint,Tenant.id());if(s.isEmpty())throw new IllegalArgumentException("Sprint bulunamadı.");
+    if(j.queryForList("SELECT id FROM member WHERE id=? AND tenant_id=? FOR UPDATE",member,Tenant.id()).isEmpty())throw new IllegalArgumentException("Üye bulunamadı.");
+    var oldRows=id==null?List.<Map<String,Object>>of():j.queryForList("SELECT * FROM leave_record WHERE id=? AND member_id IN (SELECT id FROM member WHERE tenant_id=?)",id,Tenant.id());
     if(id!=null&&oldRows.isEmpty())return null;
     var old=oldRows.isEmpty()?null:oldRows.getFirst();
     if(old!=null&&(!member.equals(old.get("MEMBER_ID"))||!sprint.equals(old.get("SPRINT_ID"))))throw new IllegalArgumentException("Mevcut iznin kişisi ve sprinti değiştirilemez.");
@@ -63,7 +63,7 @@ public class LeaveLedgerService {
       var memberRow=j.queryForMap("SELECT joined_on,left_on FROM member WHERE id=?",member);
       var legacy=new HashMap<String,Object>();legacy.put("joinedOn",Objects.toString(memberRow.get("JOINED_ON"),null));legacy.put("leftOn",Objects.toString(memberRow.get("LEFT_ON"),null));
       var present=new ParticipationService(j,m).days(sprint,member,sprintStart,sprintEnd,legacy);
-      var off=new HashSet<>(j.queryForList("SELECT day_date FROM non_working_day WHERE member_id IS NULL OR member_id=?",java.sql.Date.class,member));
+      var off=new HashSet<>(j.queryForList("SELECT day_date FROM non_working_day WHERE (tenant_id IS NULL OR tenant_id=?) AND (member_id IS NULL OR member_id=?)",java.sql.Date.class,Tenant.id(),member));
       long eligible=from.datesUntil(to.plusDays(1)).filter(present::contains).filter(schedule::works).filter(d->!off.contains(java.sql.Date.valueOf(d))).count();
       if(days>eligible)throw new IllegalArgumentException("İzin günü, tarih aralığındaki çalışılabilir günleri aşıyor (tatiller hariç).");
       long totalEligible=present.stream().filter(schedule::works).filter(d->!off.contains(java.sql.Date.valueOf(d))).count();
@@ -88,7 +88,7 @@ public class LeaveLedgerService {
     String saved=id==null?"leave-"+UUID.randomUUID():id;
     if(id==null)j.update("INSERT INTO leave_record(id,member_id,sprint_id,days,precision_label,status,start_on,end_on,leave_type,overtime_hours,overtime_accounting) VALUES (?,?,?,?,?,'recorded',?,?,?,?,?)",saved,member,sprint,days,a==null?"sprint-level":"exact",a==null?null:java.sql.Date.valueOf(a),b==null?null:java.sql.Date.valueOf(b),kind,hours,accounting);
     else j.update("UPDATE leave_record SET days=?,precision_label=?,start_on=?,end_on=?,leave_type=?,overtime_hours=?,overtime_accounting=? WHERE id=?",days,a==null?"sprint-level":"exact",a==null?null:java.sql.Date.valueOf(a),b==null?null:java.sql.Date.valueOf(b),kind,hours,accounting,saved);
-    j.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json) VALUES(CURRENT_TIMESTAMP,'leave',?,?,?)",saved,id==null?"created":"updated",m.valueToTree(Map.of("actor",TaskActivity.actor(),"input",input,"overtimeHours",hours,"overtimeAccounting",accounting)).toString());
+    j.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json,tenant_id) VALUES(CURRENT_TIMESTAMP,'leave',?,?,?,?)",saved,id==null?"created":"updated",m.valueToTree(Map.of("actor",TaskActivity.actor(),"input",input,"overtimeHours",hours,"overtimeAccounting",accounting)).toString(),Tenant.id());
     return Map.of("id",saved,"days",days,"overtimeHours",hours,"overtimeAccounting",accounting);
   }
   /**
@@ -97,16 +97,16 @@ public class LeaveLedgerService {
    * deduction disappears with the row and nothing needs to be handed back separately.
    */
   public boolean delete(String id){
-    var rows=j.queryForList("SELECT * FROM leave_record WHERE id=? FOR UPDATE",id);
+    var rows=j.queryForList("SELECT * FROM leave_record WHERE id=? AND member_id IN (SELECT id FROM member WHERE tenant_id=?) FOR UPDATE",id,Tenant.id());
     if(rows.isEmpty())return false;
     var row=rows.getFirst();
     if(j.queryForObject("SELECT COUNT(*) FROM sprint_closure WHERE sprint_id=?",Integer.class,row.get("SPRINT_ID"))>0)
       throw new IllegalArgumentException("Kapanış özeti sabitlenmiş sprintteki izin silinemez; yalnız izin türü düzeltilebilir.");
     j.update("UPDATE leave_request SET entry_id=NULL WHERE entry_id=?",id);
     j.update("DELETE FROM leave_record WHERE id=?",id);
-    j.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json) VALUES(CURRENT_TIMESTAMP,'leave',?,'deleted',?)",id,
+    j.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json,tenant_id) VALUES(CURRENT_TIMESTAMP,'leave',?,'deleted',?,?)",id,
       m.valueToTree(Map.of("actor",TaskActivity.actor(),"memberId",Objects.toString(row.get("MEMBER_ID"),""),"sprintId",Objects.toString(row.get("SPRINT_ID"),""),
-        "days",n(row,"DAYS"),"leaveType",Objects.toString(row.get("LEAVE_TYPE"),""),"overtimeHours",n(row,"OVERTIME_HOURS"))).toString());
+        "days",n(row,"DAYS"),"leaveType",Objects.toString(row.get("LEAVE_TYPE"),""),"overtimeHours",n(row,"OVERTIME_HOURS"))).toString(),Tenant.id());
     return true;
   }
   public static void validateBackup(JsonNode tables){

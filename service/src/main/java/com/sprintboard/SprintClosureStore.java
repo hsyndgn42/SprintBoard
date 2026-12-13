@@ -15,7 +15,7 @@ public class SprintClosureStore {
   private final ObjectMapper mapper;
   public SprintClosureStore(JdbcTemplate jdbc,ObjectMapper mapper){this.jdbc=jdbc;this.mapper=mapper;}
   public Map<String,Object> read(String id){
-    var rows=RequestMemo.get("sc:"+id,()->jdbc.queryForList("SELECT payload_json FROM sprint_closure WHERE sprint_id=?",String.class,id));
+    var rows=RequestMemo.get("sc:"+id,()->jdbc.queryForList("SELECT c.payload_json FROM sprint_closure c JOIN sprint s ON s.id=c.sprint_id WHERE c.sprint_id=? AND s.tenant_id=?",String.class,id,Tenant.id()));
     if(rows.isEmpty())return null;
     try{return mapper.readValue(rows.getFirst(),new TypeReference<Map<String,Object>>(){});}
     catch(Exception e){throw new IllegalStateException("Kapanış kaydı okunamadı.",e);}

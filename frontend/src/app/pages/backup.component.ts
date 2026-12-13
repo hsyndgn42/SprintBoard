@@ -8,7 +8,7 @@ interface BackupPreview { counts: Record<string, { current: number; incoming: nu
   selector: 'app-backup', standalone: true, imports: [FormsModule],
   template: `
     <section class="card card-pad"><span class="eyebrow">VERİ VE GÜVENLİK</span><h2>Yedekleme ve geri yükleme</h2>
-      @if (auth.isAdmin()) {
+          @if (auth.isSuperAdmin()) {
         <div class="backup-health" aria-live="polite">
           <div><small>Son başarılı yedek</small><strong>{{ backupStatus?.lastSuccessAt ? backupTime(backupStatus.lastSuccessAt) : 'Henüz kayıt yok' }}</strong></div>
           <div><small>Son işlem</small><strong>{{ backupStatus ? resultLabel(backupStatus.result) : 'Yükleniyor…' }}</strong><small>{{ backupTime(backupStatus?.lastAttemptAt) }}</small></div>
@@ -18,9 +18,10 @@ interface BackupPreview { counts: Record<string, { current: number; incoming: nu
         @if(backupStatus?.result==='FAILED'){<p class="notice warn">Son yedekleme başarısız. Önceki başarılı yedekler korundu.{{backupStatus.retryPending?' Otomatik işlem 5 dakikada bir yeniden denenir.':' Şimdi yedek al ile yeniden deneyebilirsiniz.'}}</p>}
         @if(backupStatus?.cleanupWarning){<p class="notice warn">{{backupStatus.cleanupWarning}}</p>}
         <div class="restore-actions"><button type="button" class="btn primary" data-testid="full-backup" [disabled]="busy" (click)="createFullBackup()">{{ fullBackupBusy ? 'Yedek alınıyor…' : 'Şimdi yedek al' }}</button></div>
-        <p class="data-note">Tam veritabanı yedeği sunucuda saklanır; hesaplar ve Slack bağlantısı dahildir. Otomatik: 00:00, 08:00, 16:00 (Türkiye). Saklama: 10 gün.</p>
+        <p class="data-note">Tam veritabanı yedeği sunucuda saklanır; tüm ekipler, hesaplar ve Slack bağlantısı dahildir. Otomatik: 00:00, 08:00, 16:00 (Türkiye). Saklama: 10 gün.</p>
       }
-<details class="restore-section"><summary>JSON dışa aktarma ve geri yükleme</summary>
+<details class="restore-section"><summary>Ekip yedeği: JSON dışa aktarma ve geri yükleme</summary>
+      <p class="data-note">Bu yedek yalnız {{ auth.state()?.team?.name || 'seçili ekip' }} verisini içerir ve yalnız aynı ekibe geri yüklenebilir. Diğer ekipler etkilenmez.</p>
       <p class="muted">Sprint, backlog, roadmap, takım, izin, mesai, Review notları, retro, takvim, kapasite ve ürün ayarlarını birlikte saklayın. Görev günlüğü ve mesai talepleri yedeğe dahildir. Giriş hesapları/parolalar dışa aktarılmaz; geri yükleme güvenlik için hesap–üye bağlantılarını kaldırır ve bağlı kullanıcıları yeniden girişe yönlendirir. Admin hesapları korunur.</p>
       <a class="btn primary" href="/api/export" download="sprintboard-backup.json">JSON yedeği indir</a>
       <div class="restore-section"><h3>Yedekten geri yükle</h3><p class="data-note">Birleştirme yapılmaz: mevcut ürün verisi seçili yedekle değiştirilir. Önce dosya doğrulanır; uygulamadan önce mevcut verinin güvenlik kopyası sunucunun backups klasörüne yazılır.</p>
@@ -45,14 +46,14 @@ export class BackupComponent implements OnInit, OnDestroy {
   backupStatus: any = null; statusError=false; private statusTimer?: ReturnType<typeof setInterval>;
   ngOnInit(){void this.loadBackupStatus();this.statusTimer=setInterval(()=>void this.loadBackupStatus(),30000);}
   ngOnDestroy(){if(this.statusTimer)clearInterval(this.statusTimer);}
-  async loadBackupStatus(){if(!this.auth.isAdmin())return;try{this.backupStatus=await this.api.get('/admin/backups/status');this.statusError=false;}catch{this.statusError=true;}finally{this.cdr.markForCheck();}}
+  async loadBackupStatus(){if(!this.auth.isSuperAdmin())return;try{this.backupStatus=await this.api.get('/admin/backups/status');this.statusError=false;}catch{this.statusError=true;}finally{this.cdr.markForCheck();}}
   backupTime(value?:string){return value?new Intl.DateTimeFormat('tr-TR',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Istanbul'}).format(new Date(value)):'—';}
   resultLabel(value:string){return ({SUCCESS:'Başarılı',FAILED:'Hata',RUNNING:'Yedekleniyor',INTERRUPTED:'Yarım kaldı',UNKNOWN:'Durum doğrulanamadı',NEVER:'Henüz yedek alınmadı',DISABLED:'Kapalı'} as Record<string,string>)[value]||value;}
   private api = inject(ApiService);
   auth = inject(AuthService);
   fullBackupBusy = false;
   async createFullBackup() {
-    if (this.busy || !this.auth.isAdmin()) return;
+    if (this.busy || !this.auth.isSuperAdmin()) return;
     this.busy = true; this.fullBackupBusy = true; this.error = ''; this.message = ''; this.cdr.detectChanges();
     try { const result = await this.api.post<{filename:string}>('/admin/backups/full', {}); this.message = 'Tam yedek oluşturuldu: ' + result.filename; }
     catch { this.error = 'Yedek alınamadı. Mevcut yedekler korundu; sunucu kayıtlarını kontrol edin.'; }

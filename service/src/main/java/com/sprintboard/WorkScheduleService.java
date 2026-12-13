@@ -27,24 +27,26 @@ public class WorkScheduleService {
   public Policy at(LocalDate date){return RequestMemo.get("ws:at:"+date,()->load(date));}
   private Policy load(LocalDate date){
     if(RequestMemo.active()){
-      List<Map.Entry<String,String>> all=RequestMemo.get("ws:dated",()->{var l=new ArrayList<Map.Entry<String,String>>();jdbc.query("SELECT setting_key,setting_value FROM product_setting WHERE setting_key LIKE 'work_schedule:%' ORDER BY setting_key DESC",rs->{l.add(Map.entry(rs.getString(1),rs.getString(2)));});return l;});
+      List<Map.Entry<String,String>> all=RequestMemo.get("ws:dated",()->{var l=new ArrayList<Map.Entry<String,String>>();jdbc.query("SELECT setting_key,setting_value FROM product_setting WHERE tenant_id=? AND setting_key LIKE 'work_schedule:%' ORDER BY setting_key DESC",rs->{l.add(Map.entry(rs.getString(1),rs.getString(2)));},Tenant.id());return l;});
       String limit=DATED+date;for(var e:all)if(e.getKey().compareTo(limit)<=0)return decode(e.getValue());return legacy();
     }
-    var rows=jdbc.queryForList("SELECT setting_value FROM product_setting WHERE setting_key LIKE 'work_schedule:%' AND setting_key<=? ORDER BY setting_key DESC FETCH FIRST 1 ROWS ONLY",String.class,DATED+date);return rows.isEmpty()?legacy():decode(rows.getFirst());}
+    var rows=jdbc.queryForList("SELECT setting_value FROM product_setting WHERE tenant_id=? AND setting_key LIKE 'work_schedule:%' AND setting_key<=? ORDER BY setting_key DESC FETCH FIRST 1 ROWS ONLY",String.class,Tenant.id(),DATED+date);return rows.isEmpty()?legacy():decode(rows.getFirst());}
   public Policy forSprint(String id){return RequestMemo.get("ws:sprint:"+id,()->loadSprint(id));}
-  private Policy loadSprint(String id){var rows=jdbc.queryForList("SELECT setting_value FROM product_setting WHERE setting_key=?",String.class,SPRINT+id);return rows.isEmpty()?legacy():decode(rows.getFirst());}
+  private Policy loadSprint(String id){var rows=jdbc.queryForList("SELECT setting_value FROM product_setting WHERE tenant_id=? AND setting_key=?",String.class,Tenant.id(),SPRINT+id);return rows.isEmpty()?legacy():decode(rows.getFirst());}
   public void capture(String id,LocalDate start){write(SPRINT+id,at(start));}
-  private void write(String key,Policy p){try{Sql.upsert(jdbc,"product_setting","setting_key","setting_value",key,mapper.writeValueAsString(p));}catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalArgumentException("Çalışma düzeni kaydedilemedi.",e);}}
-  public String teamName(){var rows=jdbc.queryForList("SELECT setting_value FROM product_setting WHERE setting_key='team_name'",String.class);return rows.isEmpty()?"VibeCraft Team":rows.getFirst();}
-  public List<Map<String,Object>> history(){return jdbc.query("SELECT setting_key,setting_value FROM product_setting WHERE setting_key LIKE 'work_schedule:%' ORDER BY setting_key",(rs,n)->{var p=decode(rs.getString(2));return Map.<String,Object>of("effectiveFrom",rs.getString(1).substring(DATED.length()),"hoursPerDay",p.hoursPerDay(),"workingDays",p.workingDays());});}
+  private void write(String key,Policy p){try{Sql.upsert(jdbc,"product_setting","tenant_id,setting_key","setting_value",Tenant.id(),key,mapper.writeValueAsString(p));}catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalArgumentException("Çalışma düzeni kaydedilemedi.",e);}}
+  public String teamName(){var rows=jdbc.queryForList("SELECT setting_value FROM product_setting WHERE tenant_id=? AND setting_key='team_name'",String.class,Tenant.id());return rows.isEmpty()?"VibeCraft Team":rows.getFirst();}
+  public List<Map<String,Object>> history(){return jdbc.query("SELECT setting_key,setting_value FROM product_setting WHERE tenant_id=? AND setting_key LIKE 'work_schedule:%' ORDER BY setting_key",(rs,n)->{var p=decode(rs.getString(2));return Map.<String,Object>of("effectiveFrom",rs.getString(1).substring(DATED.length()),"hoursPerDay",p.hoursPerDay(),"workingDays",p.workingDays());},Tenant.id());}
   @Transactional public Map<String,Object> update(Map<String,Object> input){
     String name=Objects.toString(input.get("teamName"),"").trim();if(name.isBlank()||name.length()>100||name.chars().anyMatch(Character::isISOControl))throw new IllegalArgumentException("Ekip adı 1–100 karakter olmalı.");
     String from=Objects.toString(input.get("effectiveFrom"),"");LocalDate date;try{date=LocalDate.parse(from);}catch(Exception e){throw new IllegalArgumentException("Geçerlilik tarihi gerekli.");}
     if(date.isBefore(LocalDate.now(ZoneId.of("Europe/Istanbul"))))throw new IllegalArgumentException("Çalışma düzeni geçmiş bir tarihten başlatılamaz.");
     var payload=mapper.createObjectNode();payload.set("hoursPerDay",mapper.valueToTree(input.get("hoursPerDay")));payload.set("workingDays",mapper.valueToTree(input.get("workingDays")));var p=parse(payload);
-    jdbc.queryForObject("SELECT setting_value FROM product_setting WHERE setting_key='estimation_mode' FOR UPDATE",String.class);
-    write(DATED+date,p);Sql.upsert(jdbc,"product_setting","setting_key","setting_value","team_name",name);
-    jdbc.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json) VALUES (CURRENT_TIMESTAMP,'settings',?,'work-schedule-updated',?)",DATED+date,"{\"effectiveFrom\":\""+date+"\"}");
+    Sql.lockTeamSettings(jdbc);
+    write(DATED+date,p);Sql.upsert(jdbc,"product_setting","tenant_id,setting_key","setting_value",Tenant.id(),"team_name",name);
+    // The super admin's team list and switcher read team.name; keep both in step.
+    jdbc.update("UPDATE team SET name=? WHERE id=?",name,Tenant.id());
+    jdbc.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json,tenant_id) VALUES (CURRENT_TIMESTAMP,'settings',?,'work-schedule-updated',?,?)",DATED+date,"{\"effectiveFrom\":\""+date+"\"}",Tenant.id());
     return Map.of("teamName",name,"effectiveFrom",date.toString(),"hoursPerDay",p.hoursPerDay(),"workingDays",p.workingDays());
   }
   public static void validateBackup(JsonNode tables,ObjectMapper mapper){

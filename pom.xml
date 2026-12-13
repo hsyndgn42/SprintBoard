@@ -39,6 +39,7 @@
     <sourceDirectory>service/src/main/java</sourceDirectory>
     <testSourceDirectory>service/src/test/java</testSourceDirectory>
     <resources><resource><directory>service/src/main/resources</directory><excludes><exclude>seed/**</exclude></excludes></resource></resources>
+    <testResources><testResource><directory>service/src/test/resources</directory></testResource></testResources>
     <plugins>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId><artifactId>maven-jar-plugin</artifactId>

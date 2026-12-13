@@ -23,6 +23,7 @@ import { SubtypeSettingsComponent } from './subtype-settings.component';
 import { BackupComponent } from './backup.component';
 import { AccountsComponent } from './accounts.component';
 import { ApiService, BauTemplate, CalendarDay, MemberReportRow, ProductSettings, ReportRow, TaskCategory, TaskSubtype, TeamMember, WorkTypeReportRow, formatDate } from '../api.service';
+import { AuthService } from '../auth.service';
 import { SbToastService } from '../shared/sb-toast';
 
 import {activeMemberSummaries,MemberReportSummary} from './member-report.model';
@@ -298,16 +299,18 @@ type SettingsTab = typeof SETTINGS_TABS[number];
     <section class="settings-section"><div class="settings-section-head"><h3>Ekip ve çalışma düzeni</h3><small>Günlük saat ve çalışma haftası</small></div><app-work-settings #workSettings /></section>
     <section class="settings-section"><div class="settings-section-head"><h3>Çalışma takvimi</h3><small>Tatiller ve çalışılmayan günler</small></div><section class="card card-pad" style="margin-top:18px"><div class="section-head"><div><span class="eyebrow">ÇALIŞMA TAKVİMİ</span><h2>Çalışılmayan günler</h2></div><span class="muted">{{ calendarVisible.length }} / {{ days.length }} kayıt</span></div>
       <p class="data-note">Tüm kayıtlar tam gün çalışılmayan gün olarak uygulanır. Resmî yarım günler (arifeler ve 28 Ekim) ekip kararıyla tam gündür. Çalışma düzeninde zaten kapalı günler tekrar düşülmez; aynı tarihteki tatiller bir kez sayılır. İzin ve mesai hakedişinden düşülmez.</p>
-      <div class="form-grid two calendar-controls"><label class="field">Takvim yılı<select [(ngModel)]="calendarYear"><option value="">Tüm yıllar</option>@for(year of calendarYears;track year){<option [value]="year">{{ year }}</option>}</select></label><label class="field">Kapsam filtresi<select [(ngModel)]="calendarScope"><option value="">Tüm kayıtlar</option><option value="team">Tüm ekip</option>@for(member of members;track member.id){<option [value]="member.id">{{ member.name }}</option>}</select></label></div>
-      <div class="page-actions calendar-import"><button class="btn" [disabled]="saving" (click)="importHolidays(2027)">2027 tatillerini tamamla</button><button class="btn" [disabled]="saving" (click)="importHolidays(2028)">2028 tatillerini tamamla</button></div>
-      <p class="data-note">Eksik günler eklenir; mevcut kayıtlar değiştirilmez. Kaynak: <a href="https://vakithesaplama.diyanet.gov.tr/icerik.php?icerik=159" target="_blank" rel="noopener noreferrer">Diyanet 2027</a> · <a href="https://vakithesaplama.diyanet.gov.tr/icerik.php?icerik=193" target="_blank" rel="noopener noreferrer">Diyanet 2028</a>. Sonradan ilan edilebilecek idari izinler dahil değildir.</p>
+      <div class="form-grid two calendar-controls"><label class="field">Takvim yılı<select [(ngModel)]="calendarYear"><option value="">Tüm yıllar</option>@for(year of calendarYears;track year){<option [value]="year">{{ year }}</option>}</select></label><label class="field">Kapsam filtresi<select [(ngModel)]="calendarScope"><option value="">Tüm kayıtlar</option><option value="official">Resmî tatiller</option><option value="team">Tüm ekip</option>@for(member of members;track member.id){<option [value]="member.id">{{ member.name }}</option>}</select></label></div>
+      @if(auth.isSuperAdmin()){<div class="page-actions calendar-import"><button class="btn" [disabled]="saving" (click)="importHolidays(2027)">2027 tatillerini tamamla</button><button class="btn" [disabled]="saving" (click)="importHolidays(2028)">2028 tatillerini tamamla</button></div>
+      <p class="data-note">Resmî tatiller tüm ekiplerde ortaktır. Eksik günler eklenir; mevcut kayıtlar değiştirilmez. Kaynak: <a href="https://vakithesaplama.diyanet.gov.tr/icerik.php?icerik=159" target="_blank" rel="noopener noreferrer">Diyanet 2027</a> · <a href="https://vakithesaplama.diyanet.gov.tr/icerik.php?icerik=193" target="_blank" rel="noopener noreferrer">Diyanet 2028</a>. Sonradan ilan edilebilecek idari izinler dahil değildir.</p>}
+      @else {<p class="data-note">Resmî tatiller tüm ekiplerde ortaktır ve süper yönetici tarafından girilir. Buraya yalnız ekibinize özel çalışılmayan günleri ekleyin.</p>}
       @if(calendarMessage){<p class="inline-success" role="status">{{ calendarMessage }}</p>}
       <p class="data-note">{{ calendarWeekdayCount }} hafta içi kaydı · {{ calendarVisible.length-calendarWeekdayCount }} hafta sonu kaydı. Kişinin sprint tarihleri, katılımı ve kapsamına göre kapasiteye uygulanır.</p>
       <form class="form-grid calendar-form" (ngSubmit)="addDay()"><label class="field">Tarih<input type="date" name="date" [(ngModel)]="draft.date" required></label>
         <label class="field">Açıklama<input name="title" [(ngModel)]="draft.title" required maxlength="180" placeholder="Resmî tatil / ekip günü"></label>
-        <label class="field">Kapsam<select name="memberId" [(ngModel)]="draft.memberId"><option value="">Tüm ekip</option>@for (member of members; track member.id) { <option [value]="member.id">{{ member.name }}</option> }</select></label>
+        <label class="field">Kapsam<select name="memberId" [(ngModel)]="draft.memberId" [disabled]="draft.official"><option value="">Tüm ekip</option>@for (member of members; track member.id) { <option [value]="member.id">{{ member.name }}</option> }</select></label>
+        @if(auth.isSuperAdmin()){<label class="check-field"><input type="checkbox" name="official" [(ngModel)]="draft.official" (change)="draft.memberId=''"> Resmî tatil (tüm ekipler)</label>}
         <button class="btn primary" type="submit" [disabled]="saving">Gün ekle</button></form>
-      <app-list-pager #calendarPager [items]="calendarVisible" label="Takvim" />@if (calendarVisible.length) { <div class="list" style="margin-top:18px">@for (day of calendarPager.rows; track day.id) { <div class="list-row"><span><strong>{{ formatDate(day.date) }}</strong><small>{{ day.title }}</small></span><span class="status">{{ day.memberName || 'Tüm ekip' }}</span></div> }</div> }
+      <app-list-pager #calendarPager [items]="calendarVisible" label="Takvim" />@if (calendarVisible.length) { <div class="list" style="margin-top:18px">@for (day of calendarPager.rows; track day.id) { <div class="list-row"><span><strong>{{ formatDate(day.date) }}</strong><small>{{ day.title }}</small></span><span class="status" [class.done]="day.official">{{ day.official ? 'Resmî tatil' : day.memberName || 'Tüm ekip' }}</span></div> }</div> }
     </section>
     @if (error) { <p class="notice warn" role="alert">{{ error }}</p> }
     </section>
@@ -368,6 +371,7 @@ export class SettingsComponent implements OnInit {
 
   private api = inject(ApiService);
   private cdr = inject(ChangeDetectorRef);
+  auth = inject(AuthService);
   settings: ProductSettings = { estimationMode: 'SIZE_AND_HOURS', hoursPerDay: 8 };
   templates: BauTemplate[] = [];
   templateOpen = false;
@@ -380,12 +384,12 @@ export class SettingsComponent implements OnInit {
   calendarScope = '';
   calendarMessage = '';
   get calendarYears(){return [...new Set(['2027','2028',...this.days.map(d=>d.date.slice(0,4))])].sort();}
-  get calendarVisible(){return this.days.filter(d=>(!this.calendarYear||d.date.startsWith(this.calendarYear+'-'))&&(!this.calendarScope||(this.calendarScope==='team'?!d.memberId:d.memberId===this.calendarScope))).sort((a,b)=>a.date.localeCompare(b.date)||a.title.localeCompare(b.title,'tr'));}
+  get calendarVisible(){return this.days.filter(d=>(!this.calendarYear||d.date.startsWith(this.calendarYear+'-'))&&(!this.calendarScope||(this.calendarScope==='team'?!d.memberId:this.calendarScope==='official'?!!d.official:d.memberId===this.calendarScope))).sort((a,b)=>a.date.localeCompare(b.date)||a.title.localeCompare(b.title,'tr'));}
   get calendarWeekdayCount(){return this.calendarVisible.filter(d=>![0,6].includes(new Date(d.date+'T12:00:00').getDay())).length;}
   async importHolidays(year:number):Promise<void>{if(this.saving)return;this.saving=true;this.error='';this.calendarMessage='';try{const r=await this.api.post<{added:number;existing:number}>('/calendar/turkey-holidays/'+year,{});await this.load();this.calendarYear=String(year);this.calendarScope='team';this.calendarMessage=year+': '+r.added+' gün eklendi, '+r.existing+' gün zaten kayıtlı. Yarım günler tam gün uygulandı.';}catch(error){this.error=String(error);}finally{this.saving=false;this.cdr.detectChanges();}}
   days: CalendarDay[] = [];
   members: TeamMember[] = [];
-  draft = { date: '', title: '', memberId: '' };
+  draft = { date: '', title: '', memberId: '', official: false };
   saving = false;
   error = '';
   formatDate = formatDate;
@@ -405,5 +409,5 @@ export class SettingsComponent implements OnInit {
   setTemplateMode(mode: 'CORE' | 'MANUAL' | 'LEAVE'): void { this.templateDraft.mode = mode; this.templateDraft.daysPerMember = mode === 'CORE' ? 2 : 0; this.cdr.detectChanges(); }
   async saveTemplate(): Promise<void> { this.saving = true; this.error = ''; this.templateMessage = ''; try { if (this.editingTemplateId) await this.api.put(`/bau-templates/${encodeURIComponent(this.editingTemplateId)}`, this.templateDraft); else await this.api.post('/bau-templates', this.templateDraft); this.templateOpen = false; await this.load(); this.templateMessage = 'BAU şablonu kaydedildi. Yeni sprintlerde kullanılacak.'; } catch (error) { this.error = String(error); } finally { this.saving = false; this.cdr.detectChanges(); } }
   async saveSettings(): Promise<void> { if(this.loading||this.saving)return; this.saving = true; this.error = ''; this.savedMessage = ''; try { this.settings = await this.api.put<ProductSettings>('/settings', { estimationMode: this.settings.estimationMode }); this.savedMessage = 'Tahmin yöntemi kaydedildi.'; } catch (error) { this.error = String(error); } finally { this.saving = false; this.cdr.detectChanges(); } }
-  async addDay(): Promise<void> { this.saving = true; try { await this.api.post('/calendar', this.draft); this.calendarYear=this.draft.date.slice(0,4);this.calendarScope=''; this.draft = { date: '', title: '', memberId: '' }; await this.load(); } catch (error) { this.error = String(error); } finally { this.saving = false; this.cdr.detectChanges(); } }
+  async addDay(): Promise<void> { this.saving = true; try { await this.api.post('/calendar', this.draft); this.calendarYear=this.draft.date.slice(0,4);this.calendarScope=''; this.draft = { date: '', title: '', memberId: '', official: false }; await this.load(); } catch (error) { this.error = String(error); } finally { this.saving = false; this.cdr.detectChanges(); } }
 }

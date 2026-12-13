@@ -28,6 +28,35 @@ public class BackupService {
   private final ObjectMapper mapper;
   private final Path directory;
   private record Column(String name, int type) {}
+  /** Team backups (schema 43) carry the team code and no tenant column; the restoring team fills it in. */
+  static final int SCHEMA_VERSION = 43;
+  private static final String TENANT = "tenant_id";
+  private static final String MEMBER = "member_id IN (SELECT id FROM member WHERE tenant_id=?)";
+  private static final String SPRINT = "sprint_id IN (SELECT id FROM sprint WHERE tenant_id=?)";
+  private static final String TASK = "task_id IN (SELECT t.id FROM sprint_task t JOIN sprint s ON s.id=t.sprint_id WHERE s.tenant_id=?)";
+  private static final String BACKLOG = "backlog_id IN (SELECT id FROM backlog_item WHERE tenant_id=?)";
+  /** Which rows of each table belong to a team; every ? is the team id. task_subtype is shared and has none. */
+  private static final Map<String, String> TEAM_ROWS = Map.ofEntries(
+      Map.entry("roadmap_item", "tenant_id=?"), Map.entry("member", "tenant_id=?"), Map.entry("member_photo", MEMBER),
+      Map.entry("sprint", "tenant_id=?"), Map.entry("backlog_item", "tenant_id=?"), Map.entry("sprint_task", SPRINT),
+      Map.entry("assignment", TASK), Map.entry("leave_record", MEMBER), Map.entry("overtime_snapshot", MEMBER),
+      Map.entry("sprint_retro", SPRINT), Map.entry("non_working_day", "tenant_id=?"), Map.entry("overtime_entry", MEMBER),
+      Map.entry("product_setting", "tenant_id=?"), Map.entry("sprint_member_allocation", SPRINT), Map.entry("bau_template", "tenant_id=?"),
+      Map.entry("backlog_dependency", BACKLOG), Map.entry("sprint_closure", SPRINT), Map.entry("defect_detail", BACKLOG),
+      Map.entry("retro_action", "tenant_id=?"), Map.entry("retro_board", "id=?"), Map.entry("sprint_review_note", SPRINT),
+      Map.entry("sprint_flow", SPRINT), Map.entry("task_blocker", TASK), Map.entry("sprint_scope_event", SPRINT),
+      Map.entry("member_capacity_policy", MEMBER), Map.entry("sprint_member_policy", SPRINT), Map.entry("member_participation", MEMBER),
+      Map.entry("sprint_member_presence", SPRINT), Map.entry("task_activity", SPRINT), Map.entry("overtime_request", MEMBER),
+      Map.entry("leave_request", MEMBER), Map.entry("defect_reserve_link", TASK),
+      Map.entry("overtime_plan_link", "entry_id IN (SELECT e.id FROM overtime_entry e JOIN member m ON m.id=e.member_id WHERE m.tenant_id=?)"),
+      Map.entry("jira_issue_link", "(local_id IN (SELECT id FROM backlog_item WHERE tenant_id=?) OR local_id IN (SELECT id FROM roadmap_item WHERE tenant_id=?))"),
+      Map.entry("jira_defect_inbox", "tenant_id=?"));
+
+  private static Object[] teamArgs(String filter, int team) {
+    Object[] args = new Object[(int) filter.chars().filter(c -> c == '?').count()];
+    Arrays.fill(args, team);
+    return args;
+  }
 
   public BackupService(JdbcTemplate jdbc, ObjectMapper mapper, @Value("${sprintboard.backup-directory:./backups}") String directory) {
     this.jdbc = jdbc; this.mapper = mapper; this.directory = Path.of(directory).toAbsolutePath().normalize();
@@ -39,13 +68,21 @@ public class BackupService {
       return columns;
     });
   }
+  /** Columns as they appear in a backup file: the owning team is implied by where the file is restored. */
+  private List<Column> backupColumns(JdbcTemplate db, String table) {
+    return columns(db, table).stream().filter(c -> !c.name().equals(TENANT)).toList();
+  }
   private Map<String, Object> tableData() {
+    int team = Tenant.id();
     var tables = new LinkedHashMap<String, Object>();
     for (String table : TABLES) {
-      var columns = columns(jdbc, table);
+      var columns = backupColumns(jdbc, table);
       // All supported tables start with their primary identifier; composite keys need a second sort key.
       String order = (table.equals("sprint_member_allocation") || table.equals("sprint_member_policy") || table.equals("sprint_member_presence")) ? "sprint_id,member_id" : table.equals("backlog_dependency")?"backlog_id,depends_on_id":columns.getFirst().name();
-      tables.put(table, jdbc.query("SELECT * FROM " + table + " ORDER BY " + order, (rs, index) -> {
+      String filter = TEAM_ROWS.get(table);
+      // The shared subtype catalog travels along so the file stays self-contained; restore only adds missing codes.
+      String where = filter == null ? "" : " WHERE " + filter;
+      tables.put(table, jdbc.query("SELECT * FROM " + table + where + " ORDER BY " + order, (rs, index) -> {
         Map<String, Object> row = new LinkedHashMap<>();
         for (Column column : columns) {
           Object value = switch (column.type()) {
@@ -55,15 +92,18 @@ public class BackupService {
           row.put(column.name(), value);
         }
         return row;
-      }));
+      }, filter == null ? new Object[0] : teamArgs(filter, team)));
     }
     return tables;
   }
+  private String teamCode() {
+    return jdbc.queryForObject("SELECT code FROM team WHERE id=?", String.class, Tenant.id());
+  }
   @Transactional(readOnly = true, isolation = Isolation.SERIALIZABLE)
   public Map<String, Object> exportData() {
-    return Map.of("format", "sprintboard-data-backup", "formatVersion", 1, "schemaVersion", 42,
+    return Map.of("format", "sprintboard-data-backup", "formatVersion", 1, "schemaVersion", SCHEMA_VERSION, "teamCode", teamCode(),
         "exportedAt", Instant.now().toString(), "tables", tableData(),
-        "excludes", List.of("Giriş hesapları ve parolalar", "Mevcut yerel denetim günlüğü", "Slack bağlantı ayarları, tokenlar ve onay kuyruğu (yerel entegrasyon kayıtları)", "Jira bağlantı ayarları ve tokenı"));
+        "excludes", List.of("Giriş hesapları ve parolalar", "Mevcut yerel denetim günlüğü", "Slack bağlantı ayarları, tokenlar ve onay kuyruğu (yerel entegrasyon kayıtları)", "Jira bağlantı ayarları ve tokenı", "Resmi tatiller (tüm ekiplerde ortak)"));
   }
   private String fingerprint(Object data) {
     try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(mapper.writeValueAsBytes(data))); }
@@ -71,8 +111,11 @@ public class BackupService {
   }
   private JsonNode validate(JsonNode document) {
     JsonNode backup = document.has("restore") ? document.get("restore") : document;
-    if (!backup.path("format").asText().equals("sprintboard-data-backup") || backup.path("formatVersion").asInt() != 1 || !Set.of(11,12,13,14,15,16,19,22,23,24,25,26,27,28,29,30,31,32,33,34,36,37,39,40,41,42).contains(backup.path("schemaVersion").asInt()))
+    if (!backup.path("format").asText().equals("sprintboard-data-backup") || backup.path("formatVersion").asInt() != 1 || !Set.of(11,12,13,14,15,16,19,22,23,24,25,26,27,28,29,30,31,32,33,34,36,37,39,40,41,42,SCHEMA_VERSION).contains(backup.path("schemaVersion").asInt()))
       throw new IllegalArgumentException("Bu dosya desteklenen tam yedek biçiminde değil. Ayarlar’dan yeni JSON yedeği alın; eski dışa aktarımlar otomatik geri yüklenmez.");
+    // Ids are global, so a team's file only goes back into that team. Files from before teams existed have no code.
+    if (backup.has("teamCode") && !backup.path("teamCode").asText().equals(teamCode()))
+      throw new IllegalArgumentException("Bu yedek başka bir ekibe ait (" + backup.path("teamCode").asText() + "). Yalnız kendi ekibinizin yedeğini geri yükleyebilirsiniz.");
     if (backup.toString().getBytes(StandardCharsets.UTF_8).length > 20_000_000) throw new IllegalArgumentException("Yedek en fazla 20 MB olabilir.");
     if(backup.path("schemaVersion").asInt()==11) {
       var upgraded=(com.fasterxml.jackson.databind.node.ObjectNode)backup.deepCopy();
@@ -243,6 +286,10 @@ public class BackupService {
       if(!upgraded.path("tables").isObject()||upgraded.path("tables").has("retro_board"))throw new IllegalArgumentException("V41 yedek yapısı geçersiz.");
       ((com.fasterxml.jackson.databind.node.ObjectNode)upgraded.get("tables")).putArray("retro_board");upgraded.put("schemaVersion",42);backup=upgraded;
     }
+    if(backup.path("schemaVersion").asInt()==42){
+      // Same tables; only the team code is new and stays absent for pre-team files.
+      var upgraded=(com.fasterxml.jackson.databind.node.ObjectNode)backup.deepCopy();upgraded.put("schemaVersion",SCHEMA_VERSION);backup=upgraded;
+    }
     JsonNode tables = backup.path("tables");
     Set<String> names = new HashSet<>(); tables.fieldNames().forEachRemaining(names::add);
     if (!tables.isObject() || !names.equals(new HashSet<>(TABLES))) throw new IllegalArgumentException("Yedekte eksik veya tanınmayan veri bölümü var.");
@@ -250,7 +297,7 @@ public class BackupService {
     for (String table : TABLES) {
       if (!tables.get(table).isArray()) throw new IllegalArgumentException("Geçersiz veri bölümü: " + table);
       total += tables.get(table).size();
-      Set<String> expected = new HashSet<>(columns(jdbc, table).stream().map(Column::name).toList());
+      Set<String> expected = new HashSet<>(backupColumns(jdbc, table).stream().map(Column::name).toList());
       for (JsonNode row : tables.get(table)) {
         Set<String> actual = new HashSet<>(); row.fieldNames().forEachRemaining(actual::add);
         if (!row.isObject() || !actual.equals(expected)) throw new IllegalArgumentException("Yedek alanları eksik veya uyumsuz: " + table);
@@ -263,7 +310,8 @@ public class BackupService {
     var ds = new DriverManagerDataSource("jdbc:h2:mem:backup-check-" + UUID.randomUUID(), "sa", "");
     try (var keepAlive = ds.getConnection()) {
       Flyway.configure().dataSource(ds).locations("classpath:db/migration").load().migrate();
-      replaceTables(new JdbcTemplate(ds), tables);
+      // The scratch database has only the default team; the shared catalog may be replaced there freely.
+      replaceTables(new JdbcTemplate(ds), tables, Tenant.DEFAULT, true);
     } catch (Exception e) { throw new IllegalArgumentException("Yedek doğrulanamadı: kayıt ilişkisi, alan biçimi veya tekillik kuralı hatalı.", e); }
     return backup;
   }
@@ -390,16 +438,29 @@ public class BackupService {
     String value = text.trim().replaceFirst(" ", "T").replaceAll("\\s+(?=[+-]\\d)", "").replaceFirst("([+-]\\d{2})$", "$1:00");
     return java.time.OffsetDateTime.parse(value);
   }
-  private void replaceTables(JdbcTemplate db, JsonNode tables) {
-    for (String table : TABLES.reversed()) db.update("DELETE FROM " + table);
+  /**
+   * Replaces one team's rows. The shared subtype catalog is only replaced in the scratch check database;
+   * in the real one missing codes are added so other teams' subtypes are never removed.
+   */
+  private void replaceTables(JdbcTemplate db, JsonNode tables, int team, boolean replaceShared) {
+    for (String table : TABLES.reversed()) {
+      String filter = TEAM_ROWS.get(table);
+      if (filter != null) db.update("DELETE FROM " + table + " WHERE " + filter, teamArgs(filter, team));
+      else if (replaceShared) db.update("DELETE FROM " + table);
+    }
     for (String table : TABLES) {
       var columns = columns(db, table);
+      boolean shared = !TEAM_ROWS.containsKey(table);
       String sql = "INSERT INTO " + table + " (" + String.join(",", columns.stream().map(c -> "\"" + c.name().toUpperCase(Locale.ROOT) + "\"").toList()) + ") VALUES (" + String.join(",", Collections.nCopies(columns.size(), "?")) + ")";
-      for (JsonNode row : tables.get(table)) db.update(sql, ps -> {
+      for (JsonNode row : tables.get(table)) {
+        if (shared && !replaceShared && db.queryForObject("SELECT COUNT(*) FROM " + table + " WHERE code=?", Integer.class, row.path("code").asText()) > 0) continue;
+        db.update(sql, ps -> {
         for (int i=0; i<columns.size(); i++) {
           Column column = columns.get(i); JsonNode value = row.get(column.name());
           boolean zoned = column.type() == Types.TIMESTAMP_WITH_TIMEZONE || column.type() == -101;
-          if (value.isNull() || table.equals("backlog_item") && column.name().equals("repeat_of_id")) ps.setNull(i+1, zoned ? Types.TIMESTAMP_WITH_TIMEZONE : column.type());
+          // The restoring team owns every row; retro_board is keyed by the team id itself.
+          if (column.name().equals(TENANT) || table.equals("retro_board") && column.name().equals("id")) ps.setInt(i+1, team);
+          else if (value.isNull() || table.equals("backlog_item") && column.name().equals("repeat_of_id")) ps.setNull(i+1, zoned ? Types.TIMESTAMP_WITH_TIMEZONE : column.type());
           else if (value.isBoolean()) ps.setBoolean(i+1, value.booleanValue());
           else if (value.isNumber()) ps.setObject(i+1, value.numberValue());
           else if (zoned) ps.setObject(i+1, parseZoned(value.textValue()));
@@ -407,9 +468,10 @@ public class BackupService {
           else if (column.type() == Types.TIMESTAMP) ps.setTimestamp(i+1, java.sql.Timestamp.valueOf(value.textValue().replace('T', ' ').replaceAll("(Z|[+-]\\d{2}(:?\\d{2})?)$", "")));
           else ps.setString(i+1, value.textValue());
         }
-      });
+        });
+      }
     }
-    for (JsonNode row : tables.get("backlog_item")) if (!row.get("repeat_of_id").isNull()) db.update("UPDATE backlog_item SET repeat_of_id=? WHERE id=?", row.get("repeat_of_id").asText(), row.get("id").asText());
+    for (JsonNode row : tables.get("backlog_item")) if (!row.get("repeat_of_id").isNull()) db.update("UPDATE backlog_item SET repeat_of_id=? WHERE id=? AND tenant_id=?", row.get("repeat_of_id").asText(), row.get("id").asText(), team);
   }
   @Transactional(readOnly = true, isolation = Isolation.SERIALIZABLE)
   public Map<String, Object> preview(JsonNode document) {
@@ -429,16 +491,18 @@ public class BackupService {
     Path safetyFile = directory.resolve("before-restore-" + UUID.randomUUID() + ".json");
     try {
       Files.createDirectories(directory);
-      var safety = Map.of("format","sprintboard-data-backup","formatVersion",1,"schemaVersion",42,"exportedAt",Instant.now().toString(),"tables",current);
+      var safety = Map.of("format","sprintboard-data-backup","formatVersion",1,"schemaVersion",SCHEMA_VERSION,"teamCode",teamCode(),"exportedAt",Instant.now().toString(),"tables",current);
       Files.write(safetyFile, mapper.writerWithDefaultPrettyPrinter().writeValueAsBytes(safety), StandardOpenOption.CREATE_NEW);
     } catch (Exception e) { throw new IllegalStateException("Güvenlik yedeği yazılamadı. Geri yükleme yapılmadı.", e); }
-    replaceTables(jdbc, backup.get("tables"));
+    int team = Tenant.id();
+    replaceTables(jdbc, backup.get("tables"), team, false);
     // Product restore must not accidentally grant member permissions through reused identifiers.
-    jdbc.update("UPDATE app_user SET member_id=NULL,session_version=session_version+1 WHERE member_id IS NOT NULL");
+    jdbc.update("UPDATE app_user SET member_id=NULL,session_version=session_version+1 WHERE member_id IS NOT NULL AND tenant_id=?", team);
     // An intentionally empty restored workspace must not be repopulated from historical seed on restart.
-    Sql.upsert(jdbc,"product_setting","setting_key","setting_value","restore_completed","true");
-    jdbc.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json) VALUES (CURRENT_TIMESTAMP,'workspace','restore','restored',?)",
-        "{\"safetyBackup\":\"" + safetyFile.getFileName() + "\"}");
+    jdbc.update("DELETE FROM product_setting WHERE tenant_id=? AND setting_key='restore_completed'", team);
+    jdbc.update("INSERT INTO product_setting(tenant_id,setting_key,setting_value) VALUES (?,'restore_completed','true')", team);
+    jdbc.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json,tenant_id) VALUES (CURRENT_TIMESTAMP,'workspace','restore','restored',?,?)",
+        "{\"safetyBackup\":\"" + safetyFile.getFileName() + "\"}", team);
     return Map.of("restored",true,"safetyBackup",safetyFile.getFileName().toString());
   }
 }

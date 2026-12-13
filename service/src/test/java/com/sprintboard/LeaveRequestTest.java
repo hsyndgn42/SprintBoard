@@ -27,7 +27,7 @@ class LeaveRequestTest {
  MockHttpSession admin,user,other;static final String PASS="collab-test-only-123";
  @BeforeEach void setup()throws Exception{
   db.update("DELETE FROM leave_request");db.update("DELETE FROM overtime_request");db.update("DELETE FROM task_activity");db.update("DELETE FROM login_throttle");db.update("DELETE FROM app_user");
-  mvc.perform(post("/api/auth/setup").with(csrf()).contentType(MediaType.APPLICATION_JSON).content(json(Map.of("username","admin","password",PASS)))).andExpect(status().isCreated());admin=login("admin");
+  TestAccounts.teamAdmin(db, PASS);admin=login("admin");
   for(String name:List.of("elcim.test","other.test"))mvc.perform(body(post("/api/admin/users"),admin,Map.of("username",name,"password",PASS))).andExpect(status().isCreated());
   mvc.perform(body(put("/api/admin/users/elcim.test/member"),admin,Map.of("memberId","legacy-member-elcim"))).andExpect(status().isOk());
   user=login("elcim.test");other=login("other.test");

@@ -18,26 +18,26 @@ public class CollaborationService {
   private boolean admin(){var a=SecurityContextHolder.getContext().getAuthentication();return a!=null&&a.getAuthorities().stream().anyMatch(r->r.getAuthority().equals("ROLE_ADMIN"));}
   private void requireAdmin(){if(!admin())throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Yönetici yetkisi gerekli.");}
   public Map<String,Object> identity(String username){
-    var rows=db.query("SELECT m.id,m.name FROM app_user u JOIN member m ON m.id=u.member_id WHERE u.username=? AND u.active=true AND m.active=true",(r,i)->Map.<String,Object>of("memberId",r.getString(1),"memberName",r.getString(2)),username);
+    var rows=db.query("SELECT m.id,m.name FROM app_user u JOIN member m ON m.id=u.member_id WHERE u.username=? AND u.active=true AND m.active=true AND u.tenant_id=? AND m.tenant_id=?",(r,i)->Map.<String,Object>of("memberId",r.getString(1),"memberName",r.getString(2)),username,Tenant.id(),Tenant.id());
     return rows.isEmpty()?Map.of():rows.getFirst();
   }
   private Map<String,Object> self(){var me=identity(TaskActivity.actor());if(me.isEmpty())throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Hesabınız etkin bir takım üyesine bağlı değil. Yöneticiyle görüşün.");return me;}
   @Transactional public void link(String username,Map<String,String> input){
     requireAdmin();
-    var users=db.queryForList("SELECT role FROM app_user WHERE username=? FOR UPDATE",String.class,username);if(users.isEmpty())throw new IllegalArgumentException("Hesap bulunamadı.");if("TEST".equals(users.getFirst())&&!text(input,"memberId").isBlank())throw new IllegalArgumentException("Test hesabı takım üyesine bağlanamaz.");
+    var users=db.queryForList("SELECT role FROM app_user WHERE username=? AND tenant_id=? FOR UPDATE",String.class,username,Tenant.id());if(users.isEmpty())throw new IllegalArgumentException("Hesap bulunamadı.");if("TEST".equals(users.getFirst())&&!text(input,"memberId").isBlank())throw new IllegalArgumentException("Test hesabı takım üyesine bağlanamaz.");
     String member=text(input,"memberId");
     if(!member.isBlank()){
-      if(db.queryForObject("SELECT COUNT(*) FROM member WHERE id=? AND active=true",Integer.class,member)!=1)throw new IllegalArgumentException("Etkin takım üyesi seçin.");
-      if(db.queryForObject("SELECT COUNT(*) FROM app_user WHERE member_id=? AND username<>?",Integer.class,member,username)>0)throw new IllegalArgumentException("Bu üye başka bir hesaba bağlı.");
+      if(db.queryForObject("SELECT COUNT(*) FROM member WHERE id=? AND active=true AND tenant_id=?",Integer.class,member,Tenant.id())!=1)throw new IllegalArgumentException("Etkin takım üyesi seçin.");
+      if(db.queryForObject("SELECT COUNT(*) FROM app_user WHERE member_id=? AND username<>? AND tenant_id=?",Integer.class,member,username,Tenant.id())>0)throw new IllegalArgumentException("Bu üye başka bir hesaba bağlı.");
     }
-    db.update("UPDATE app_user SET member_id=?,session_version=session_version+1 WHERE username=?",member.isBlank()?null:member,username);
+    db.update("UPDATE app_user SET member_id=?,session_version=session_version+1 WHERE username=? AND tenant_id=?",member.isBlank()?null:member,username,Tenant.id());
     audit("account",username,"MEMBER_LINKED",Map.of("memberId",member));
   }
   private Map<String,Object> lockSprint(String sprint){
-    var rows=db.queryForList("SELECT * FROM sprint WHERE id=? FOR UPDATE",sprint);if(rows.isEmpty())throw new IllegalArgumentException("Sprint bulunamadı.");return rows.getFirst();
+    var rows=db.queryForList("SELECT * FROM sprint WHERE id=? AND tenant_id=? FOR UPDATE",sprint,Tenant.id());if(rows.isEmpty())throw new IllegalArgumentException("Sprint bulunamadı.");return rows.getFirst();
   }
   private Map<String,Object> ownTask(String task,boolean allowAdmin){
-    var ids=db.queryForList("SELECT sprint_id FROM sprint_task WHERE id=?",String.class,task);if(ids.isEmpty())throw new IllegalArgumentException("Görev bulunamadı.");
+    var ids=db.queryForList("SELECT t.sprint_id FROM sprint_task t JOIN sprint s ON s.id=t.sprint_id WHERE t.id=? AND s.tenant_id=?",String.class,task,Tenant.id());if(ids.isEmpty())throw new IllegalArgumentException("Görev bulunamadı.");
     var sprint=lockSprint(ids.getFirst());
     if(!"active".equals(sprint.get("STATUS"))||db.queryForObject("SELECT COUNT(*) FROM sprint_closure WHERE sprint_id=?",Integer.class,ids.getFirst())>0)throw new IllegalArgumentException("Yalnız aktif sprintte işlem yapılabilir.");
     var rows=db.queryForList("SELECT * FROM sprint_task WHERE id=? FOR UPDATE",task);if(rows.isEmpty())throw new IllegalArgumentException("Görev sprintten çıkarılmış.");
@@ -68,10 +68,10 @@ public class CollaborationService {
     return Map.of("saved",true);
   }
   public Object journal(String sprint){
-    return db.query("SELECT * FROM task_activity WHERE sprint_id=? ORDER BY entry_date DESC,occurred_at DESC,id DESC",(r,i)->{
+    return db.query("SELECT * FROM task_activity WHERE sprint_id IN (SELECT id FROM sprint WHERE id=? AND tenant_id=?) ORDER BY entry_date DESC,occurred_at DESC,id DESC",(r,i)->{
       var m=new LinkedHashMap<String,Object>();m.put("id",r.getString("id"));m.put("taskId",r.getString("task_id"));m.put("taskTitle",r.getString("task_title"));m.put("actor",r.getString("actor"));m.put("memberName",r.getString("member_name"));m.put("date",r.getString("entry_date"));m.put("createdAt",r.getString("occurred_at"));m.put("kind",r.getString("kind"));m.put("message",r.getString("message"));
       try{m.put("details",mapper.readValue(r.getString("detail_json"),Object.class));}catch(Exception e){throw new IllegalStateException("Günlük okunamadı.");}return m;
-    },sprint);
+    },sprint,Tenant.id());
   }
   @Transactional public Object request(Map<String,Object> input){
     String sprint=required(input,"sprintId",100);var s=lockSprint(sprint);var me=self();
@@ -92,12 +92,12 @@ public class CollaborationService {
   }
   public Object requests(){
     boolean all=admin();String member=all?"":Objects.toString(identity(TaskActivity.actor()).get("memberId"),"");
-    return db.query("SELECT r.*,m.name member_name,s.name sprint_name FROM overtime_request r JOIN member m ON m.id=r.member_id JOIN sprint s ON s.id=r.sprint_id "+(all?"":"WHERE r.requester=? OR r.member_id=? ")+"ORDER BY r.created_at DESC",(r,i)->{
+    return db.query("SELECT r.*,m.name member_name,s.name sprint_name FROM overtime_request r JOIN member m ON m.id=r.member_id JOIN sprint s ON s.id=r.sprint_id WHERE m.tenant_id=? "+(all?"":"AND (r.requester=? OR r.member_id=?) ")+"ORDER BY r.created_at DESC",(r,i)->{
       var m=new LinkedHashMap<String,Object>();for(String key:List.of("id","member_id","sprint_id","requester","member_name","sprint_name","work_date","reason","status","created_at","decided_at","decided_by","decision_note","entry_id","task_id","task_title"))m.put(key,r.getString(key));m.put("hours",r.getDouble("hours"));return m;
-    },all?new Object[]{}:new Object[]{TaskActivity.actor(),member});
+    },all?new Object[]{Tenant.id()}:new Object[]{Tenant.id(),TaskActivity.actor(),member});
   }
   @Transactional public Object decide(String id,Map<String,Object> input){
-    requireAdmin();var ids=db.queryForList("SELECT sprint_id FROM overtime_request WHERE id=?",String.class,id);if(ids.isEmpty())throw new IllegalArgumentException("Talep bulunamadı.");lockSprint(ids.getFirst());
+    requireAdmin();var ids=db.queryForList("SELECT r.sprint_id FROM overtime_request r JOIN member m ON m.id=r.member_id WHERE r.id=? AND m.tenant_id=?",String.class,id,Tenant.id());if(ids.isEmpty())throw new IllegalArgumentException("Talep bulunamadı.");lockSprint(ids.getFirst());
     var r=db.queryForMap("SELECT * FROM overtime_request WHERE id=? FOR UPDATE",id);
     if(!"PENDING".equals(r.get("STATUS")))throw new IllegalArgumentException("Talep zaten sonuçlandırılmış. Listeyi yenileyin.");
     String result=text(input,"status"),note=required(input,"note",1000);if(!Set.of("APPROVED","REJECTED").contains(result))throw new IllegalArgumentException("Onay veya red seçin.");
@@ -144,12 +144,12 @@ public class CollaborationService {
   }
   public Object leaveRequests(){
     boolean all=admin();String member=all?"":Objects.toString(identity(TaskActivity.actor()).get("memberId"),"");
-    return db.query("SELECT r.*,m.name member_name,s.name sprint_name FROM leave_request r JOIN member m ON m.id=r.member_id JOIN sprint s ON s.id=r.sprint_id "+(all?"":"WHERE r.requester=? OR r.member_id=? ")+"ORDER BY r.created_at DESC",(r,i)->{
+    return db.query("SELECT r.*,m.name member_name,s.name sprint_name FROM leave_request r JOIN member m ON m.id=r.member_id JOIN sprint s ON s.id=r.sprint_id WHERE m.tenant_id=? "+(all?"":"AND (r.requester=? OR r.member_id=?) ")+"ORDER BY r.created_at DESC",(r,i)->{
       var out=new LinkedHashMap<String,Object>();for(String key:List.of("id","member_id","sprint_id","requester","member_name","sprint_name","start_on","end_on","leave_type","reason","status","created_at","decided_at","decided_by","decision_note","entry_id"))out.put(key,r.getString(key));out.put("days",r.getDouble("days"));return out;
-    },all?new Object[]{}:new Object[]{TaskActivity.actor(),member});
+    },all?new Object[]{Tenant.id()}:new Object[]{Tenant.id(),TaskActivity.actor(),member});
   }
   @Transactional public Object decideLeave(String id,Map<String,Object> input){
-    requireAdmin();var ids=db.queryForList("SELECT sprint_id FROM leave_request WHERE id=?",String.class,id);if(ids.isEmpty())throw new IllegalArgumentException("Talep bulunamadı.");
+    requireAdmin();var ids=db.queryForList("SELECT r.sprint_id FROM leave_request r JOIN member m ON m.id=r.member_id WHERE r.id=? AND m.tenant_id=?",String.class,id,Tenant.id());if(ids.isEmpty())throw new IllegalArgumentException("Talep bulunamadı.");
     var s=lockSprint(ids.getFirst());var r=db.queryForMap("SELECT * FROM leave_request WHERE id=? FOR UPDATE",id);
     if(!"PENDING".equals(r.get("STATUS")))throw new IllegalArgumentException("Talep zaten sonuçlandırılmış. Listeyi yenileyin.");
     String result=text(input,"status"),note=required(input,"note",1000);if(!Set.of("APPROVED","REJECTED").contains(result))throw new IllegalArgumentException("Onay veya red seçin.");
@@ -165,6 +165,6 @@ public class CollaborationService {
     return Map.of("id",id,"status",result);
   }
   private void audit(String type,String id,String action,Map<String,?> details){
-    var d=new LinkedHashMap<String,Object>(details);d.put("actor",TaskActivity.actor());try{db.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json) VALUES(CURRENT_TIMESTAMP,?,?,?,?)",type,id,action,mapper.writeValueAsString(d));}catch(Exception e){throw new IllegalStateException("İşlem günlüğü kaydedilemedi.",e);}
+    var d=new LinkedHashMap<String,Object>(details);d.put("actor",TaskActivity.actor());try{db.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json,tenant_id) VALUES(CURRENT_TIMESTAMP,?,?,?,?,?)",type,id,action,mapper.writeValueAsString(d),Tenant.id());}catch(Exception e){throw new IllegalStateException("İşlem günlüğü kaydedilemedi.",e);}
   }
 }

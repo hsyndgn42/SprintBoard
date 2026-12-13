@@ -32,18 +32,18 @@ import org.springframework.web.server.ResponseStatusException;
 public class WorklogService {
   private static final Duration STUCK = Duration.ofMinutes(10);
   static final String TEMPO = "/rest/tempo-timesheets/4/worklogs", TEMPO_V3 = "/rest/tempo-timesheets/3/worklogs";
-  // Both lookups are stable, so caching them halves the requests spent per worklog.
+  // Both lookups are stable, so caching them halves the requests spent per worklog. Keys start with the team: each team has its own Jira.
   private final Map<String, String> workerKeys = new java.util.concurrent.ConcurrentHashMap<>();
   private final Map<String, Target> targets = new java.util.concurrent.ConcurrentHashMap<>();
 
   private final JdbcTemplate db; private final ObjectMapper mapper; private final JiraConfigStore configs;
   private final JiraSecretVault vault; private final JiraTransport transport; private final CollaborationService people;
-  private final Clock clock; private final boolean enabled;
+  private final TeamService teams; private final Clock clock; private final boolean enabled;
 
   public WorklogService(JdbcTemplate db, ObjectMapper mapper, JiraConfigStore configs, JiraSecretVault vault, JiraTransport transport,
-      CollaborationService people, Clock clock, @Value("${sprintboard.jira.worker-enabled:true}") boolean enabled) {
+      CollaborationService people, TeamService teams, Clock clock, @Value("${sprintboard.jira.worker-enabled:true}") boolean enabled) {
     this.db = db; this.mapper = mapper; this.configs = configs; this.vault = vault; this.transport = transport;
-    this.people = people; this.clock = clock; this.enabled = enabled;
+    this.people = people; this.teams = teams; this.clock = clock; this.enabled = enabled;
   }
 
   private String baseUrl() {
@@ -78,7 +78,7 @@ public class WorklogService {
     var myself = transport.get(baseUrl(), token, "/rest/api/2/myself", Map.of());
     String name = myself.path("name").asText(""), display = myself.path("displayName").asText("");
     if (name.isBlank()) throw new IllegalArgumentException("Jira token sahibini döndürmedi; tokenı kontrol edin.");
-    String expected = Objects.toString(db.queryForObject("SELECT jira_username FROM member WHERE id=?", String.class, me.get("memberId")), "").strip();
+    String expected = Objects.toString(db.queryForObject("SELECT jira_username FROM member WHERE id=? AND tenant_id=?", String.class, me.get("memberId"), Tenant.id()), "").strip();
     if (!expected.isEmpty() && !expected.equalsIgnoreCase(name))
       throw new IllegalArgumentException("Bu token " + name + " kullanıcısına ait; takım üyenizde Jira kullanıcı adı " + expected + " olarak kayıtlı.");
     String secret = vault.encrypt(token), now = clock.instant().toString(), user = TaskActivity.actor();
@@ -104,7 +104,7 @@ public class WorklogService {
   List<LocalDate> days(String sprintId, String memberId, LocalDate start, LocalDate end) {
     var schedule = new WorkScheduleService(db, mapper).forSprint(sprintId);
     var off = new HashSet<LocalDate>();
-    for (var day : db.queryForList("SELECT day_date FROM non_working_day WHERE (member_id IS NULL OR member_id=?) AND day_date BETWEEN ? AND ?", java.sql.Date.class, memberId, java.sql.Date.valueOf(start), java.sql.Date.valueOf(end)))
+    for (var day : db.queryForList("SELECT day_date FROM non_working_day WHERE (tenant_id IS NULL OR tenant_id=?) AND (member_id IS NULL OR member_id=?) AND day_date BETWEEN ? AND ?", java.sql.Date.class, Tenant.id(), memberId, java.sql.Date.valueOf(start), java.sql.Date.valueOf(end)))
       off.add(day.toLocalDate());
     for (var leave : db.queryForList("SELECT start_on,end_on FROM leave_record WHERE member_id=? AND start_on IS NOT NULL AND end_on IS NOT NULL AND end_on>=? AND start_on<=?", memberId, java.sql.Date.valueOf(start), java.sql.Date.valueOf(end)))
       for (LocalDate d = date(leave.get("START_ON")); !d.isAfter(date(leave.get("END_ON"))); d = d.plusDays(1)) off.add(d);
@@ -139,7 +139,7 @@ public class WorklogService {
   Map<String, Object> plan(String sprintId, String memberId) { return plan(sprintId, memberId, Map.of()); }
 
   Map<String, Object> plan(String sprintId, String memberId, Map<LocalDate, Integer> elsewhere) {
-    var sprints = db.queryForList("SELECT name,start_date,end_date FROM sprint WHERE id=?", sprintId);
+    var sprints = db.queryForList("SELECT name,start_date,end_date FROM sprint WHERE id=? AND tenant_id=?", sprintId, Tenant.id());
     if (sprints.isEmpty()) throw new IllegalArgumentException("Sprint bulunamadı.");
     var sprint = sprints.getFirst();
     LocalDate start = date(sprint.get("START_DATE")), end = date(sprint.get("END_DATE"));
@@ -227,7 +227,7 @@ public class WorklogService {
   Map<LocalDate, Integer> loggedElsewhere(String user, String sprintId, String memberId) {
     var tokens = db.queryForList("SELECT token_secret,jira_name FROM user_jira_token WHERE username=?", user);
     if (tokens.isEmpty()) return null;
-    var sprints = db.queryForList("SELECT start_date,end_date FROM sprint WHERE id=?", sprintId);
+    var sprints = db.queryForList("SELECT start_date,end_date FROM sprint WHERE id=? AND tenant_id=?", sprintId, Tenant.id());
     if (sprints.isEmpty()) return Map.of();
     String from = date(sprints.getFirst().get("START_DATE")).toString(), to = date(sprints.getFirst().get("END_DATE")).toString();
     String base = baseUrl(), token = vault.decrypt(tokens.getFirst().get("TOKEN_SECRET").toString());
@@ -278,7 +278,7 @@ public class WorklogService {
       throw new IllegalArgumentException("Tempo'daki mevcut saatleriniz okunamadı (" + Objects.toString(e.getMessage(), "bilinmeyen hata") + "). Günü 8 saatin üstüne taşımamak için gönderim yapılmadı; biraz sonra tekrar deneyin.");
     }
     // The member lock keeps two clicks from planning the same free hours twice.
-    db.queryForList("SELECT id FROM member WHERE id=? FOR UPDATE", memberId);
+    db.queryForList("SELECT id FROM member WHERE id=? AND tenant_id=? FOR UPDATE", memberId, Tenant.id());
     var plan = plan(sprintId, memberId, elsewhere == null ? Map.of() : elsewhere);
     int count = 0; String now = clock.instant().toString();
     for (var row : castRows(plan.get("rows"))) {
@@ -310,19 +310,28 @@ public class WorklogService {
 
   // ---- sending ----
 
-  @Scheduled(fixedDelay = 1500, initialDelay = 25000) public void scheduled() { if (enabled) { try { sendNext(); } catch (RuntimeException ignored) { /* the row keeps its own error state */ } } }
+  /** Each active team sends one worklog per tick through its own Jira; a failing team never holds up the rest. */
+  @Scheduled(fixedDelay = 1500, initialDelay = 25000) public void scheduled() {
+    if (!enabled) return;
+    for (int team : teams.activeIds())
+      Tenant.run(team, () -> { try { sendNext(); } catch (RuntimeException ignored) { /* the row keeps its own error state */ } });
+  }
 
-  /** Sends one queued worklog; returns false when nothing was waiting. */
+  /** Worklog rows carry no team; they belong to the team of their sprint. */
+  private static final String TEAM_ROWS = " AND sprint_id IN (SELECT id FROM sprint WHERE tenant_id=?)";
+
+  /** Sends one queued worklog of the current team; returns false when nothing was waiting. */
   synchronized boolean sendNext() {
+    int team = Tenant.id();
     // A crash between claiming and recording leaves the outcome unknown; the person checks Jira and retries.
-    db.update("UPDATE worklog_entry SET status='FAILED',last_error=? WHERE status='SENDING' AND attempted_at<?",
-        "Gönderim yarıda kaldı; Jira'da kaydın oluşup oluşmadığını kontrol edip gerekirse tekrar deneyin.", clock.instant().minus(STUCK).toString());
-    var due = db.queryForList("SELECT id,username,issue_key,work_day,hours,task_title,task_id FROM worklog_entry WHERE status='PENDING' ORDER BY created_at,work_day,id FETCH FIRST 1 ROWS ONLY");
+    db.update("UPDATE worklog_entry SET status='FAILED',last_error=? WHERE status='SENDING' AND attempted_at<?" + TEAM_ROWS,
+        "Gönderim yarıda kaldı; Jira'da kaydın oluşup oluşmadığını kontrol edip gerekirse tekrar deneyin.", clock.instant().minus(STUCK).toString(), team);
+    var due = db.queryForList("SELECT id,username,issue_key,work_day,hours,task_title,task_id FROM worklog_entry WHERE status='PENDING'" + TEAM_ROWS + " ORDER BY created_at,work_day,id FETCH FIRST 1 ROWS ONLY", team);
     if (due.isEmpty()) return false;
     var row = due.getFirst(); String id = row.get("ID").toString(), user = row.get("USERNAME").toString();
     // Claiming first means a second application instance never sends the same row.
     if (db.update("UPDATE worklog_entry SET status='SENDING',attempted_at=? WHERE id=? AND status='PENDING'", clock.instant().toString(), id) == 0) return true;
-    var tokens = db.queryForList("SELECT token_secret FROM user_jira_token WHERE username=?", String.class, user);
+    var tokens = db.queryForList("SELECT t.token_secret FROM user_jira_token t JOIN app_user u ON u.username=t.username AND u.tenant_id=? WHERE t.username=?", String.class, team, user);
     if (tokens.isEmpty()) { failUser(user, "Kişisel Jira tokenı yok; Worklog ekranından kaydedip tekrar deneyin."); return true; }
     String issueKey = row.get("ISSUE_KEY").toString();
     try {
@@ -330,7 +339,7 @@ public class WorklogService {
       var target = target(base, token, user, issueKey, Objects.toString(row.get("TASK_ID"), ""));
       if (!target.key().equals(issueKey)) {
         // Show the subtask that really carries the time, for this row and the rest of the same task.
-        db.update("UPDATE worklog_entry SET issue_key=? WHERE username=? AND issue_key=? AND status IN ('PENDING','SENDING','FAILED')", target.key(), user, issueKey);
+        db.update("UPDATE worklog_entry SET issue_key=? WHERE username=? AND issue_key=? AND status IN ('PENDING','SENDING','FAILED')" + TEAM_ROWS, target.key(), user, issueKey, team);
         issueKey = target.key();
       }
       var body = mapper.createObjectNode();
@@ -359,20 +368,21 @@ public class WorklogService {
       if (message.contains("tokenı geçersiz")) failUser(user, "Kişisel Jira tokenınız geçersiz veya süresi dolmuş. Worklog ekranından yenileyip tekrar deneyin.");
       // Permission refusals hold for the whole issue, so the remaining days of it would fail the same way.
       else if (message.contains("yetki vermedi") || message.contains("alt görev yok") || message.toLowerCase(Locale.ROOT).contains("permission"))
-        db.update("UPDATE worklog_entry SET status='FAILED',last_error=? WHERE username=? AND issue_key=? AND status IN ('PENDING','SENDING')",
-            cut(message, 900), user, issueKey);
+        db.update("UPDATE worklog_entry SET status='FAILED',last_error=? WHERE username=? AND issue_key=? AND status IN ('PENDING','SENDING')" + TEAM_ROWS,
+            cut(message, 900), user, issueKey, team);
       else db.update("UPDATE worklog_entry SET status='FAILED',last_error=? WHERE id=?", cut(message, 900), id);
     }
     return true;
   }
   /** Tempo names the worker by Jira user key, which differs from the login name on newer servers. */
   private String workerKey(String base, String token, String user) {
-    var cached = workerKeys.get(user);
+    String cacheKey = Tenant.id() + "|" + user;
+    var cached = workerKeys.get(cacheKey);
     if (cached != null) return cached;
     var me = transport.get(base, token, "/rest/api/2/myself", Map.of());
     String key = me.path("key").asText(me.path("name").asText(""));
     if (key.isBlank()) throw new IllegalStateException("Jira kullanıcı anahtarı okunamadı.");
-    workerKeys.put(user, key);
+    workerKeys.put(cacheKey, key);
     return key;
   }
   record Target(String key, long id) {}
@@ -383,7 +393,8 @@ public class WorklogService {
    * onto that one; Tempo still records them under the person who worked them.
    */
   private Target target(String base, String token, String user, String issueKey, String taskId) {
-    var cached = targets.get(user + "|" + issueKey);
+    String cacheKey = Tenant.id() + "|" + user + "|" + issueKey;
+    var cached = targets.get(cacheKey);
     if (cached != null) return cached;
     var issue = transport.get(base, token, "/rest/api/2/issue/" + issueKey, Map.of("fields", "issuetype"));
     long id = issue.path("id").asLong(0);
@@ -400,7 +411,7 @@ public class WorklogService {
         found = shared;
       }
     }
-    targets.put(user + "|" + issueKey, found);
+    targets.put(cacheKey, found);
     return found;
   }
   /**
@@ -420,12 +431,12 @@ public class WorklogService {
     return !hits.isEmpty() && hits.get(0).path("id").asLong(0) > 0 ? new Target(hits.get(0).path("key").asText(), hits.get(0).path("id").asLong()) : null;
   }
   private void failUser(String user, String message) {
-    db.update("UPDATE worklog_entry SET status='FAILED',last_error=? WHERE username=? AND status IN ('PENDING','SENDING')", message, user);
+    db.update("UPDATE worklog_entry SET status='FAILED',last_error=? WHERE username=? AND status IN ('PENDING','SENDING')" + TEAM_ROWS, message, user, Tenant.id());
   }
 
   private void audit(String user, String action, Map<String, ?> detail) {
     var d = new LinkedHashMap<String, Object>(detail); d.put("actor", user);
-    try { db.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json) VALUES(CURRENT_TIMESTAMP,'worklog',?,?,?)", user, action, mapper.writeValueAsString(d)); }
+    try { db.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json,tenant_id) VALUES(CURRENT_TIMESTAMP,'worklog',?,?,?,?)", user, action, mapper.writeValueAsString(d), Tenant.present() ? Tenant.id() : null); }
     catch (com.fasterxml.jackson.core.JsonProcessingException e) { throw new IllegalStateException("İşlem günlüğü kaydedilemedi.", e); }
   }
   private static String cut(String text, int max) { return text.length() > max ? text.substring(0, max) : text; }

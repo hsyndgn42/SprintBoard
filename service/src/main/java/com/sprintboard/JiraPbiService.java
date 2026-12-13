@@ -27,7 +27,8 @@ public class JiraPbiService {
 
  /** One queued item per call so the caller controls the one-request-per-second pacing. */
  public boolean sendNext(){
-  var due=db.queryForList("SELECT id,local_id,attempts FROM jira_issue_link WHERE local_kind='backlog' AND state='PENDING' AND (next_attempt_at IS NULL OR next_attempt_at<=?) ORDER BY created_at FETCH FIRST 1 ROWS ONLY",now());
+  // A row whose backlog item is gone belongs to no team; whichever team sees it first drops it in send().
+  var due=db.queryForList("SELECT l.id,l.local_id,l.attempts FROM jira_issue_link l LEFT JOIN backlog_item b ON b.id=l.local_id WHERE l.local_kind='backlog' AND l.state='PENDING' AND (l.next_attempt_at IS NULL OR l.next_attempt_at<=?) AND (b.tenant_id=? OR b.id IS NULL) ORDER BY l.created_at FETCH FIRST 1 ROWS ONLY",now(),Tenant.id());
   if(due.isEmpty())return false;
   send(String.valueOf(due.getFirst().get("id")),String.valueOf(due.getFirst().get("local_id")),((Number)due.getFirst().get("attempts")).intValue());
   return true;
@@ -56,7 +57,7 @@ public class JiraPbiService {
    audit(backlogId,"pbi-created",Map.of("pbiKey",key));
    linkDefects(config,item,key,backlogId);
    // The people were chosen before this PBI existed, so the owner is written in the next pass.
-   for(String taskId:db.queryForList("SELECT id FROM sprint_task WHERE backlog_id=?",String.class,backlogId))assignments.request(taskId);
+   for(String taskId:db.queryForList("SELECT t.id FROM sprint_task t JOIN sprint s ON s.id=t.sprint_id AND s.tenant_id=? WHERE t.backlog_id=?",String.class,Tenant.id(),backlogId))assignments.request(taskId);
   }catch(JiraTransport.RateLimited waiting){
    defer(linkId,attempts,waiting.seconds,"Jira istek sınırı; otomatik yeniden denenecek.");
   }catch(JiraTransport.Rejected rejected){
@@ -150,7 +151,7 @@ public class JiraPbiService {
  private Map<String,Object> item(String backlogId){
   var rows=db.queryForList("""
     SELECT b.id,b.title,b.criteria,b.story_points,b.size_code,b.task_category,b.priority,r.jira_epic_key
-    FROM backlog_item b LEFT JOIN roadmap_item r ON r.id=b.roadmap_id WHERE b.id=?""",backlogId);
+    FROM backlog_item b LEFT JOIN roadmap_item r ON r.id=b.roadmap_id WHERE b.id=? AND b.tenant_id=?""",backlogId,Tenant.id());
   return rows.isEmpty()?null:rows.getFirst();
  }
 
@@ -169,7 +170,7 @@ public class JiraPbiService {
  private void audit(String backlogId,String action,Map<String,Object> detail){
   try{
    var details=new LinkedHashMap<String,Object>(detail);details.put("actor","system");
-   db.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json) VALUES(?,?,?,?,?)",Timestamp.from(clock.instant()),"jira",backlogId,action,mapper.writeValueAsString(details));
+   db.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json,tenant_id) VALUES(?,?,?,?,?,?)",Timestamp.from(clock.instant()),"jira",backlogId,action,mapper.writeValueAsString(details),Tenant.present()?Tenant.id():null);
   }catch(Exception ignored){/* an audit gap must not undo a successful send */}
  }
  /**

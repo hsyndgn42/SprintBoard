@@ -23,6 +23,7 @@ import org.springframework.test.web.servlet.MockMvc;
 @AutoConfigureMockMvc
 class SecurityFlowTest {
   @Autowired MockMvc mvc;
+  @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
 
   @Test void roadmapIdentityWritesAreAdminOnlyAndReportIsReadable() throws Exception {
     mvc.perform(get("/api/reports/roadmap")).andExpect(status().isUnauthorized());
@@ -32,19 +33,20 @@ class SecurityFlowTest {
   }
 
   @Test
-  void firstRunAdminAndReadOnlyUserAreEnforcedByServer() throws Exception {
+  void superAdminMustChangePasswordAndReadOnlyUserIsEnforcedByServer() throws Exception {
     mvc.perform(get("/api/auth/session")).andExpect(status().isOk())
-        .andExpect(jsonPath("$.setupRequired").value(true));
+        .andExpect(jsonPath("$.setupRequired").value(false));
     mvc.perform(get("/api/overview")).andExpect(status().isUnauthorized());
-    mvc.perform(post("/api/auth/setup").contentType(MediaType.APPLICATION_JSON)
-        .content("{\"username\":\"admin\",\"password\":\"long-safe-password\"}"))
-        .andExpect(status().isForbidden());
     mvc.perform(post("/api/auth/setup").with(csrf()).contentType(MediaType.APPLICATION_JSON)
         .content("{\"username\":\"admin\",\"password\":\"long-safe-password\"}"))
-        .andExpect(status().isCreated());
-    mvc.perform(post("/api/auth/setup").with(csrf()).contentType(MediaType.APPLICATION_JSON)
-        .content("{\"username\":\"second\",\"password\":\"long-safe-password\"}"))
-        .andExpect(status().isConflict());
+        .andExpect(status().isUnauthorized());
+    var superAdmin = (org.springframework.mock.web.MockHttpSession) mvc.perform(formLogin().user("admin").password("admin"))
+        .andExpect(status().is3xxRedirection()).andReturn().getRequest().getSession();
+    mvc.perform(get("/api/auth/session").session(superAdmin))
+        .andExpect(jsonPath("$.superAdmin").value(true)).andExpect(jsonPath("$.mustChangePassword").value(true));
+    mvc.perform(get("/api/overview").session(superAdmin))
+        .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("PASSWORD_CHANGE_REQUIRED"));
+    TestAccounts.teamAdmin(jdbc, "long-safe-password");
     mvc.perform(formLogin().user("admin").password("long-safe-password"))
         .andExpect(status().is3xxRedirection()).andExpect(redirectedUrl("/#/overview"));
     mvc.perform(post("/api/admin/users").with(user("admin").roles("ADMIN")).with(csrf())

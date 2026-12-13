@@ -24,9 +24,11 @@ class DatabaseBackupSecurityTest {
   mvc.perform(post("/api/admin/backups/full").with(csrf())).andExpect(status().isUnauthorized());
   mvc.perform(post("/api/admin/backups/full").with(user("member").roles("USER")).with(csrf())).andExpect(status().isForbidden());
   mvc.perform(post("/api/admin/backups/full").with(user("admin").roles("ADMIN"))).andExpect(status().isForbidden());
+  // The whole database holds every team, so a team PO must not take it.
+  mvc.perform(post("/api/admin/backups/full").with(user("po").roles("ADMIN")).with(csrf())).andExpect(status().isForbidden());
   verify(backups,never()).create(any());
   when(backups.create(any())).thenReturn(Path.of("private/path/backup.zip"));
-  mvc.perform(post("/api/admin/backups/full").with(user("admin").roles("ADMIN")).with(csrf())).andExpect(status().isOk()).andExpect(jsonPath("$.filename").value("backup.zip")).andExpect(header().string("Cache-Control","no-store"));
+  mvc.perform(post("/api/admin/backups/full").with(user("admin").roles("SUPER_ADMIN","ADMIN")).with(csrf())).andExpect(status().isOk()).andExpect(jsonPath("$.filename").value("backup.zip")).andExpect(header().string("Cache-Control","no-store"));
   verify(backups,times(1)).create(any());
  }
 }

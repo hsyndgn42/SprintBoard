@@ -34,6 +34,8 @@ public class SecurityConfig {
             .requestMatchers(HttpMethod.POST, "/api/auth/password").authenticated()
             .requestMatchers("/api/self/**").hasAnyRole("ADMIN", "USER")
             .requestMatchers("/api/super/**").hasRole("SUPER_ADMIN")
+            // A full database file holds every team's data.
+            .requestMatchers(HttpMethod.POST, "/api/admin/backups/full").hasRole("SUPER_ADMIN")
             .requestMatchers("/api/admin/**").hasRole("ADMIN")
             .requestMatchers("/api/export").hasRole("ADMIN")
             .requestMatchers(HttpMethod.GET, "/api/sprints/*/closure-preview").hasRole("ADMIN")

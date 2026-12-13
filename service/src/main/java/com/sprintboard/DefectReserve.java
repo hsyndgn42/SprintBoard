@@ -62,7 +62,7 @@ public final class DefectReserve {
  }
  private static List<Map<String,Object>> concat(Map<String,Object> reserve,List<Map<String,Object>> linked){var out=new ArrayList<Map<String,Object>>();out.add(reserve);out.addAll(linked);return out;}
  public static void set(JdbcTemplate db,String task,String reserve){
-   var source=db.queryForMap("SELECT sprint_id,task_category FROM sprint_task WHERE id=?",task);
+   var source=db.queryForMap("SELECT t.sprint_id,t.task_category FROM sprint_task t JOIN sprint s ON s.id=t.sprint_id WHERE t.id=? AND s.tenant_id=?",task,Tenant.id());
    if(!"DEFECT".equals(source.get("TASK_CATEGORY")))throw new IllegalArgumentException("Rezerv yalnız DEFECT işine bağlanabilir.");
    if(!reserve.isBlank()){
      var target=db.queryForList("SELECT id FROM sprint_task WHERE id=? AND sprint_id=? AND task_category='BAU' AND task_subtype='DEFECT_SUPPORT'",reserve,source.get("SPRINT_ID"));

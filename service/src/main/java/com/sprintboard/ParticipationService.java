@@ -18,16 +18,16 @@ public class ParticipationService {
  public static boolean includes(Period p,LocalDate d){return (p.joinedOn()==null||!d.isBefore(LocalDate.parse(p.joinedOn())))&&(p.leftOn()!=null?!d.isAfter(LocalDate.parse(p.leftOn())):!p.closed());}
  public boolean at(String id,LocalDate d){return periods(id).stream().anyMatch(p->includes(p,d));}
  private String version(Object value){try{return HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(m.writeValueAsBytes(value)));}catch(Exception e){throw new IllegalStateException(e);}}
- public Map<String,Object> read(String id){if(j.queryForObject("SELECT COUNT(*) FROM member WHERE id=?",Integer.class,id)==0)return null;var list=periods(id);return Map.of("periods",list,"version",version(list));}
+ public Map<String,Object> read(String id){if(j.queryForObject("SELECT COUNT(*) FROM member WHERE id=? AND tenant_id=?",Integer.class,id,Tenant.id())==0)return null;var list=periods(id);return Map.of("periods",list,"version",version(list));}
  public void initialize(String id,String joined){j.update("INSERT INTO member_participation VALUES(?,?,?,?,false)","participation-"+UUID.randomUUID(),id,joined==null||joined.isBlank()?null:java.sql.Date.valueOf(joined),null);}
  @Transactional public Map<String,Object> save(String id,Map<String,Object> input){
-  j.queryForObject("SELECT setting_value FROM product_setting WHERE setting_key='estimation_mode' FOR UPDATE",String.class);
+  Sql.lockTeamSettings(j);
   var before=read(id);if(before==null)return null;
   if(!Objects.equals(before.get("version"),input.get("version")))throw new IllegalArgumentException("Katılım geçmişi başka bir işlemde değişti. Pencereyi yeniden açın; kaydedilmemiş taslağınızı önce kontrol edin.");
   JsonNode raw=m.valueToTree(input.get("periods"));var rows=parse(raw);
   j.update("DELETE FROM member_participation WHERE member_id=?",id);
   for(var p:rows)j.update("INSERT INTO member_participation VALUES(?,?,?,?,?)","participation-"+UUID.randomUUID(),id,p.joinedOn()==null?null:java.sql.Date.valueOf(p.joinedOn()),p.leftOn()==null?null:java.sql.Date.valueOf(p.leftOn()),p.closed());
-  try{j.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json) VALUES(CURRENT_TIMESTAMP,'member',?,'participation-updated',?)",id,m.writeValueAsString(Map.of("before",before.get("periods"),"after",rows)));}catch(Exception e){throw new IllegalStateException(e);}
+  try{j.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json,tenant_id) VALUES(CURRENT_TIMESTAMP,'member',?,'participation-updated',?,?)",id,m.writeValueAsString(Map.of("before",before.get("periods"),"after",rows)),Tenant.id());}catch(Exception e){throw new IllegalStateException(e);}
   return read(id);
  }
  public static List<Period> parse(JsonNode raw){
@@ -46,7 +46,7 @@ public class ParticipationService {
  }
  private static String boundary(JsonNode n){if(n==null||n.isNull()||n.isTextual()&&n.asText().isBlank())return null;try{if(!n.isTextual())throw new Exception();return LocalDate.parse(n.asText()).toString();}catch(Exception e){throw new IllegalArgumentException("Katılım tarihi geçersiz.");}}
  public void capture(String sprint,LocalDate start,LocalDate end){
-  for(String id:j.queryForList("SELECT id FROM member",String.class)){var periods=periods(id);var dates=start.datesUntil(end.plusDays(1)).filter(d->periods.stream().anyMatch(p->includes(p,d))).map(LocalDate::toString).toList();
+  for(String id:j.queryForList("SELECT id FROM member WHERE tenant_id=?",String.class,Tenant.id())){var periods=periods(id);var dates=start.datesUntil(end.plusDays(1)).filter(d->periods.stream().anyMatch(p->includes(p,d))).map(LocalDate::toString).toList();
    try{j.update("INSERT INTO sprint_member_presence VALUES(?,?,?)",sprint,id,m.writeValueAsString(dates));}catch(Exception e){throw new IllegalStateException(e);}
   }
  }
@@ -63,7 +63,7 @@ public class ParticipationService {
  }
  public List<LocalDate> days(String sprint,String member,LocalDate start,LocalDate end,Map<String,Object> legacy){
   List<String> rows;
-  if(RequestMemo.active()){Map<String,String> all=RequestMemo.get("pr:all",()->{var x=new HashMap<String,String>();j.query("SELECT sprint_id,member_id,days_json FROM sprint_member_presence",rs->{x.put(rs.getString(1)+"|"+rs.getString(2),rs.getString(3));});return x;});var v=all.get(sprint+"|"+member);rows=v==null?List.of():List.of(v);}
+  if(RequestMemo.active()){Map<String,String> all=RequestMemo.get("pr:all",()->{var x=new HashMap<String,String>();j.query("SELECT p.sprint_id,p.member_id,p.days_json FROM sprint_member_presence p JOIN sprint s ON s.id=p.sprint_id WHERE s.tenant_id=?",rs->{x.put(rs.getString(1)+"|"+rs.getString(2),rs.getString(3));},Tenant.id());return x;});var v=all.get(sprint+"|"+member);rows=v==null?List.of():List.of(v);}
   else rows=j.queryForList("SELECT days_json FROM sprint_member_presence WHERE sprint_id=? AND member_id=?",String.class,sprint,member);
   if(!rows.isEmpty())try{List<LocalDate> result=new ArrayList<>();for(var n:m.readTree(rows.getFirst()))result.add(LocalDate.parse(n.asText()));return result;}catch(Exception e){throw new IllegalStateException(e);}
   // Existing sprints retain the legacy boundaries. New people do not silently enter a captured sprint.

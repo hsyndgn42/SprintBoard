@@ -14,7 +14,7 @@ final class OvertimePlanAccounting {
       return Map.of();
     }
     if(earned<=0||planned!=0||included)throw new IllegalArgumentException("Plan eşleştirmesi yalnız gerçekleşen mesaiye yapılır; kapasiteye tekrar eklenemez.");
-    var plans=db.queryForList("SELECT * FROM overtime_entry WHERE id=? FOR UPDATE",planId);
+    var plans=db.queryForList("SELECT * FROM overtime_entry WHERE id=? AND member_id IN (SELECT id FROM member WHERE tenant_id=?) FOR UPDATE",planId,Tenant.id());
     if(plans.isEmpty())throw new IllegalArgumentException("Mesai planı bulunamadı.");
     var plan=plans.getFirst();
     if(!member.equals(plan.get("MEMBER_ID"))||!sprint.equals(plan.get("SPRINT_ID"))||((Number)plan.get("PLANNED_HOURS")).doubleValue()<=0)

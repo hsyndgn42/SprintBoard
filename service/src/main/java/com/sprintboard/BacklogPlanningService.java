@@ -13,25 +13,25 @@ public class BacklogPlanningService {
   public BacklogPlanningService(JdbcTemplate jdbc,ObjectMapper mapper) { this.jdbc=jdbc; this.mapper=mapper; }
 
   public void save(String id,Map<String,Object> input) {
-    var stored=jdbc.queryForMap("SELECT priority,owner_id FROM backlog_item WHERE id=?",id);
+    var stored=jdbc.queryForMap("SELECT priority,owner_id FROM backlog_item WHERE id=? AND tenant_id=?",id,Tenant.id());
     String priority=!input.containsKey("priority")?stored.get("PRIORITY").toString():input.get("priority")==null?"UNSET":input.get("priority").toString();
     if(!Set.of("UNSET","URGENT","HIGH","NORMAL","LOW").contains(priority))throw new IllegalArgumentException("Geçersiz öncelik.");
     Object ownerValue=input.containsKey("ownerId")?input.get("ownerId"):stored.get("OWNER_ID");
     String owner=ownerValue==null?"":ownerValue.toString();
-    if(!owner.isBlank()&&jdbc.queryForObject("SELECT COUNT(*) FROM member WHERE id=?",Integer.class,owner)==0)throw new IllegalArgumentException("Sorumlu kişi bulunamadı.");
+    if(!owner.isBlank()&&jdbc.queryForObject("SELECT COUNT(*) FROM member WHERE id=? AND tenant_id=?",Integer.class,owner,Tenant.id())==0)throw new IllegalArgumentException("Sorumlu kişi bulunamadı.");
     Object raw=input.containsKey("dependencyIds")?input.get("dependencyIds"):jdbc.queryForList("SELECT depends_on_id FROM backlog_dependency WHERE backlog_id=?",String.class,id);
     if(!(raw instanceof List<?> list)||list.size()>100)throw new IllegalArgumentException("Bağımlılıklar en fazla 100 iş içerebilir.");
     Set<String> ids=new LinkedHashSet<>();
     for(Object value:(List<?>)raw) { if(!(value instanceof String text)||text.isBlank())throw new IllegalArgumentException("Geçersiz bağımlılık."); ids.add(text); }
     for(String dependency:ids) {
       if(id.equals(dependency))throw new IllegalArgumentException("Bir iş kendisine bağımlı olamaz.");
-      if(jdbc.queryForObject("SELECT COUNT(*) FROM backlog_item WHERE id=?",Integer.class,dependency)==0)throw new IllegalArgumentException("Bağımlı olunan iş bulunamadı.");
+      if(jdbc.queryForObject("SELECT COUNT(*) FROM backlog_item WHERE id=? AND tenant_id=?",Integer.class,dependency,Tenant.id())==0)throw new IllegalArgumentException("Bağımlı olunan iş bulunamadı.");
     }
     Map<String,List<String>> graph=new HashMap<>();
-    jdbc.query("SELECT backlog_id,depends_on_id FROM backlog_dependency",rs->{graph.computeIfAbsent(rs.getString(1),key->new ArrayList<>()).add(rs.getString(2));});
+    jdbc.query("SELECT d.backlog_id,d.depends_on_id FROM backlog_dependency d JOIN backlog_item b ON b.id=d.backlog_id WHERE b.tenant_id=?",rs->{graph.computeIfAbsent(rs.getString(1),key->new ArrayList<>()).add(rs.getString(2));},Tenant.id());
     graph.put(id,new ArrayList<>(ids));
     validateGraph(graph);
-    jdbc.update("UPDATE backlog_item SET priority=?,owner_id=? WHERE id=?",priority,owner.isBlank()?null:owner,id);
+    jdbc.update("UPDATE backlog_item SET priority=?,owner_id=? WHERE id=? AND tenant_id=?",priority,owner.isBlank()?null:owner,id,Tenant.id());
     jdbc.update("DELETE FROM backlog_dependency WHERE backlog_id=?",id);
     for(String dependency:ids)jdbc.update("INSERT INTO backlog_dependency VALUES (?,?)",id,dependency);
   }
@@ -46,15 +46,17 @@ public class BacklogPlanningService {
   }
   private Map<String,List<Map<String,Object>>> dependencies() {
     Map<String,List<Map<String,Object>>> result=new HashMap<>();
-    jdbc.query("SELECT d.backlog_id,b.id,b.title,b.state,t.status FROM backlog_dependency d JOIN backlog_item b ON b.id=d.depends_on_id LEFT JOIN sprint_task t ON t.backlog_id=b.id ORDER BY d.backlog_id,b.id",rs->{
+    jdbc.query("SELECT d.backlog_id,b.id,b.title,b.state,t.status FROM backlog_dependency d JOIN backlog_item b ON b.id=d.depends_on_id LEFT JOIN sprint_task t ON t.backlog_id=b.id WHERE b.tenant_id=? ORDER BY d.backlog_id,b.id",rs->{
       Map<String,Object> row=new LinkedHashMap<>();row.put("id",rs.getString("id"));row.put("title",rs.getString("title"));
       String status=rs.getString("status");row.put("status",status==null?rs.getString("state"):status);row.put("done","done".equals(status)||status==null&&"Done".equals(rs.getString("state")));
       result.computeIfAbsent(rs.getString("backlog_id"),key->new ArrayList<>()).add(row);
-    });return result;
+    },Tenant.id());return result;
   }
   public void enrich(List<Map<String,Object>> items) {
     var dependencies=dependencies();
-    String mode=jdbc.queryForObject("SELECT setting_value FROM product_setting WHERE setting_key='estimation_mode'",String.class);
+    // A new team has no settings rows until its first settings write.
+    var modes=jdbc.queryForList("SELECT setting_value FROM product_setting WHERE tenant_id=? AND setting_key='estimation_mode'",String.class,Tenant.id());
+    String mode=modes.isEmpty()?"SIZE_AND_HOURS":modes.getFirst();
     for(var item:items){var deps=dependencies.getOrDefault(item.get("id"),List.of());item.put("dependencies",deps);item.put("readiness",inspect(item,deps,mode));}
   }
   private Map<String,Object> inspect(Map<String,Object> item,List<Map<String,Object>> dependencies,String mode) {

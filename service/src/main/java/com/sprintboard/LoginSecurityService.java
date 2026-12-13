@@ -125,7 +125,12 @@ public class LoginSecurityService {
   }
 
   public List<Map<String,Object>> events() {
-    return jdbc.query("SELECT id,occurred_at,entity_id,action,detail_json FROM audit_event WHERE entity_type='authentication' AND occurred_at>=? ORDER BY id DESC FETCH FIRST 100 ROWS ONLY",
+    // The super admin sees every attempt. A team sees its own accounts plus names that match no account
+    // (typos, probes), but never sign-ins of another team or of the super admin.
+    String scope=Viewer.superAdmin()?"":" AND NOT EXISTS (SELECT 1 FROM app_user u WHERE u.username=audit_event.entity_id"
+        +" AND (u.tenant_id IS NULL OR u.tenant_id<>"+Tenant.id()+"))";
+    return jdbc.query("SELECT id,occurred_at,entity_id,action,detail_json FROM audit_event WHERE entity_type='authentication' AND occurred_at>=?"
+        +scope+" ORDER BY id DESC FETCH FIRST 100 ROWS ONLY",
         (rs,row)-> {
           String source;
           try { source=mapper.readTree(rs.getString("detail_json")).path("sourceId").asText(); }

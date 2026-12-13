@@ -30,7 +30,7 @@ public class ConfluencePageService {
  public record Published(String pageId,String pageUrl,int pageVersion,String title){}
 
  public Map<String,Object> link(String sprintId){
-  var rows=db.queryForList("SELECT page_id,page_url,page_version,published_at,published_by FROM confluence_page_link WHERE sprint_id=?",sprintId);
+  var rows=db.queryForList("SELECT l.page_id,l.page_url,l.page_version,l.published_at,l.published_by FROM confluence_page_link l JOIN sprint s ON s.id=l.sprint_id WHERE l.sprint_id=? AND s.tenant_id=?",sprintId,Tenant.id());
   return rows.isEmpty()?Map.of():rows.getFirst();
  }
 
@@ -39,7 +39,7 @@ public class ConfluencePageService {
   var settings=config.load();
   if(!settings.enabled())throw new IllegalArgumentException("Confluence entegrasyonu kapalı. Ayarlar · Entegrasyonlar bölümünden açın.");
   var sprint=workspace.sprint(sprintId);
-  if(sprint==null)throw new IllegalArgumentException("Sprint bulunamadı.");
+  if(sprint==null||db.queryForObject("SELECT COUNT(*) FROM sprint WHERE id=? AND tenant_id=?",Integer.class,sprintId,Tenant.id())==0)throw new IllegalArgumentException("Sprint bulunamadı.");
   String token=config.token(),title=title(sprint),body=storage(sprint,workspace.capacity(sprintId),now,jiraBase());
   var existing=db.queryForList("SELECT page_id FROM confluence_page_link WHERE sprint_id=?",sprintId);
   String pageId=existing.isEmpty()?adoptable(settings,token,title):existing.getFirst().get("page_id").toString();

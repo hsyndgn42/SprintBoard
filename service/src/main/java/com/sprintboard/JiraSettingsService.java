@@ -174,7 +174,7 @@ public class JiraSettingsService {
  private void audit(String action,Map<String,Object> detail){
   try{
    var details=new LinkedHashMap<String,Object>(detail);details.put("actor",TaskActivity.actor());
-   db.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json) VALUES(?,?,?,?,?)",java.sql.Timestamp.from(clock.instant()),"jira","config",action,mapper.writeValueAsString(details));
+   db.update("INSERT INTO audit_event(occurred_at,entity_type,entity_id,action,detail_json,tenant_id) VALUES(?,?,?,?,?,?)",java.sql.Timestamp.from(clock.instant()),"jira","config",action,mapper.writeValueAsString(details),Tenant.present()?Tenant.id():null);
   }catch(Exception ignored){/* Auditing must never block a settings change. */}
  }
 
