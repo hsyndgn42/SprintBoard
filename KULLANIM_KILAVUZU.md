@@ -42,13 +42,19 @@ Uygulamayı kapatmak için başlatıcı penceresinde `Ctrl+C` kullanın. Aynı v
 
 1. **H2:** `start-sprintboard.cmd ilk-kurulum` çalıştırıp `EVET` yazın. Bu işlem yalnız veritabanı dosyası yoksa boş çalışma alanı oluşturur; mevcut veritabanını sıfırlamaz.
 2. **Oracle:** Ortam değişkenlerini tanımlayıp `start-sprintboard.cmd` çalıştırın. Tablolar boş şemada ilk açılışta otomatik oluşturulur.
-3. Tarayıcıda ilk admin hesabını oluşturun. Takım, roadmap, backlog ve sprintler boş başlar; BAU şablonları ve iş türleri hazır gelir.
+3. Tarayıcıda `admin` / `admin` ile giriş yapıp süper yönetici şifresini değiştirin. Takım, roadmap, backlog ve sprintler boş başlar; BAU şablonları ve iş türleri hazır gelir.
 4. Eski verileri taşıyacaksanız şimdi [JSON ile geri yükleme](#json-ile-tasima) adımlarını uygulayın, sonra aşağıdaki ilk ayarları kontrol edin.
 5. Taşıma yapmıyorsanız aşağıdaki ilk ayarları sırayla tamamlayın.
 
-### İlk admin hesabı
+### Süper yönetici ve ekipler
 
-Henüz hesap açılmamışsa **Yönetici hesabını oluştur** ekranı gelir. Kullanıcı adı ve en az 12 karakterlik parola belirleyin. Hazır veya ortak varsayılan parola yoktur. Parolayı ekiple paylaşmak yerine her kullanıcı için ayrı hesap açın.
+Boş kurulumda tek hesap süper yöneticidir: kullanıcı adı `admin`, ilk şifre `admin`. İlk girişte uygulama yalnız **şifre değiştirme** ekranını açar; en az 12 karakterlik yeni şifre belirlenmeden başka ekrana geçilemez. Mevcut kurulum güncellendiğinde `admin` hesabı varsa süper yönetici olur ve şifresi değişmez. `admin` adı ayrılmıştır; PO veya ekip kullanıcısına verilemez.
+
+Süper yönetici **Ekipler** sayfasından ekip açar (ekip kodu, ekip adı, PO kullanıcı adı ve geçici şifresi). PO ilk girişte şifresini değiştirir, ardından kendi ekibinin üyelerini, kullanıcılarını ve entegrasyonlarını tanımlar. Her ekibin sprint, backlog, takım, izin, mesai ve ayar verisi ayrıdır; bir ekibin kullanıcısı başka ekibin verisini görmez.
+
+Süper yönetici üst bardaki **ekip seçiciden** çalışacağı ekibi seçer; sayfa seçilen ekiple yeniden yüklenir. Ekip **Pasife al** ile kapatılır: veri silinmez, ekip kullanıcıları giriş yapamaz, Jira/Slack işleri durur. **Aktifleştir** ile geri açılır.
+
+Ortak tanımlar yalnız süper yöneticidedir: resmî tatiller (bütün ekipler için) ve alt tür kataloğu. PO, takvime yalnız kendi ekibine özel çalışılmayan gün ekler.
 
 Üst sağdaki baş harflerinizden kendi parolanızı değiştirebilirsiniz. Admin parolası unutulduysa [yerel hesap kurtarma bölümünü](#sifre-degistirme-ve-admin-kurtarma) kullanın; canlı DB’yi sıfırlamayın.
 
@@ -593,6 +599,8 @@ Tam ZIP, ekrandaki JSON geri yükleme alanına verilmez.
 ### JSON ile geri yükleme ve başka kuruluma taşıma
 
 JSON yedeği sprint, backlog, roadmap, takım, izin, mesai, Review, retro, takvim, kapasite ve ürün ayarlarını taşır. H2’den Oracle’a geçişte de bu yöntem kullanılır.
+
+**Ekip yedeği:** PO’nun indirdiği JSON yalnız kendi ekibinin verisini içerir ve yalnız aynı ekip koduna geri yüklenir; başka ekibin yedeği reddedilir, diğer ekipler etkilenmez. Resmî tatiller ve alt tür kataloğu ortak olduğu için ekip yedeğiyle değişmez. Bütün sistemin tam yedeği ve geri yüklemesi yalnız süper yöneticidedir.
 
 1. Kaynak sistemde **Ayarlar → Yedekleme ve geri yükleme → JSON yedeği indir** seçin.
 2. Hedef sistemde admin olarak giriş yapıp **Yedekten geri yükle** ile dosyayı seçin. Önizlemede mevcut ve yedekteki kayıt sayılarını karşılaştırın.

@@ -20,7 +20,8 @@ Uygulamanın günlük kullanımı, ilk ayarlar ve süreçler için: **[Kullanım
 | Jira | Backlog işlerinden PBI, sprint görevlerinden alt görev açma; Jira sprint/epic bağlantısı; atanmış açık defect'leri onay kuyruğuna çekme (aktif/pasif); kişisel tokenla sprint worklog'unu gün gün tek seferde girme |
 | Confluence | Sprint planı ve Backlog sayfalarını wikiye yayınlama |
 | Hesaplar | ADMIN/USER/TEST rolleri, yedek admin, kullanıcıların onaylı backlog iş talepleri, kişisel veri (izin/mesai/kapasite) görünürlüğü, hesap–üye eşleştirme, giriş sınırlaması, şifre değiştirme, yerel admin kurtarma |
-| Yedek | Tam ZIP yedek (H2), taşınabilir JSON ürün verisi dışa/içe aktarımı |
+| Çoklu ekip | Süper yönetici (`admin`, ilk girişte şifre değişimi zorunlu), Ekipler sayfası, üst barda ekip seçici, ekip başına ayrı veri/ayar/entegrasyon, ekibi pasife alma, ortak resmî tatil ve alt tür kataloğu. Tasarım: [docs/multi-team.md](docs/multi-team.md) |
+| Yedek | Tam ZIP yedek (H2), taşınabilir JSON ürün verisi dışa/içe aktarımı (süper yönetici: tüm sistem, PO: yalnız kendi ekibi) |
 
 ## Gereksinimler
 
@@ -91,7 +92,7 @@ Oracle ile ilgili notlar:
 ### H2'den Oracle'a veri taşıma
 
 1. H2 ile çalışan uygulamada **Ayarlar → Yedekleme ve geri yükleme → JSON yedeği indir** ile ürün verisini indirin.
-2. Uygulamayı boş Oracle şemasıyla başlatın ve ilk admin hesabını oluşturun.
+2. Uygulamayı boş Oracle şemasıyla başlatın, `admin` / `admin` ile girip süper yönetici şifresini değiştirin.
 3. **Ayarlar → Yedekleme ve geri yükleme → Yedekten geri yükle** ile dosyayı seçin, önizlemeyi kontrol edin, `GERİ YÜKLE` yazıp **Yedeği uygula** deyin.
 4. JSON; hesapları, Slack/Jira/Confluence ayarlarını ve tokenlarını, onay kuyruklarını ve wiki sayfa bağlantılarını **içermez**. Bunlar yeni kurulumda yeniden girilir. Ayrıntılar kullanım kılavuzunun *Yedekleme* bölümündedir.
 
