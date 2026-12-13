@@ -873,6 +873,7 @@
  html[data-theme="dark"][data-theme] .auth-error{border:1px solid #723431;border-radius:9px;background:#3e2826!important;color:#e38682!important}
  html[data-theme="dark"][data-theme] .auth-footer{color:#abb7c4}
  html[data-theme="dark"][data-theme][data-theme] .session-identity small{color:#a9b4c1}
+ html[data-theme="dark"][data-theme][data-theme] .team-switch select{border:1px solid #3d4b5f;border-radius:9px;background:#1e2836;color:#d0d7e0}
  html[data-theme="dark"][data-theme] .insight-card:hover{border-color:#315072}
  html[data-theme="dark"][data-theme][data-theme] .insight-card>span:not(.eyebrow){color:#a3afbd}
  html[data-theme="dark"][data-theme][data-theme] .insight-card small{color:#75aff0}

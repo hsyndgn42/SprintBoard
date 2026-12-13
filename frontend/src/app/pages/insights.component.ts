@@ -306,7 +306,7 @@ type SettingsTab = typeof SETTINGS_TABS[number];
       @if(calendarMessage){<p class="inline-success" role="status">{{ calendarMessage }}</p>}
       <p class="data-note">{{ calendarWeekdayCount }} hafta içi kaydı · {{ calendarVisible.length-calendarWeekdayCount }} hafta sonu kaydı. Kişinin sprint tarihleri, katılımı ve kapsamına göre kapasiteye uygulanır.</p>
       <form class="form-grid calendar-form" (ngSubmit)="addDay()"><label class="field">Tarih<input type="date" name="date" [(ngModel)]="draft.date" required></label>
-        <label class="field">Açıklama<input name="title" [(ngModel)]="draft.title" required maxlength="180" placeholder="Resmî tatil / ekip günü"></label>
+        <label class="field">Açıklama<input name="title" [(ngModel)]="draft.title" required maxlength="180" placeholder="Örn. Ekip etkinliği"></label>
         <label class="field">Kapsam<select name="memberId" [(ngModel)]="draft.memberId" [disabled]="draft.official"><option value="">Tüm ekip</option>@for (member of members; track member.id) { <option [value]="member.id">{{ member.name }}</option> }</select></label>
         @if(auth.isSuperAdmin()){<label class="check-field"><input type="checkbox" name="official" [(ngModel)]="draft.official" (change)="draft.memberId=''"> Resmî tatil (tüm ekipler)</label>}
         <button class="btn primary" type="submit" [disabled]="saving">Gün ekle</button></form>

@@ -64,6 +64,7 @@ export class AppComponent implements OnInit, OnDestroy {
   switching=false;
   private async loadTeams(){try{this.teams=(await this.api.get<{id:number;name:string;active:boolean}[]>('/super/teams')).filter(t=>t.active);this.cdr.markForCheck();}catch{this.teams=[];}}
   /** Every page holds the previous team's data, so a full reload is the simplest correct switch. */
+  @HostListener('window:sprintboard:teams-changed') teamsChanged(){if(this.auth.isSuperAdmin())void this.loadTeams();}
   async switchTeam(event:Event){
     const id=Number((event.target as HTMLSelectElement).value);if(!id||id===this.auth.state()?.team?.id)return;
     this.switching=true;
