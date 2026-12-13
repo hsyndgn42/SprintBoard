@@ -20,7 +20,8 @@ public class AuthController {
   private final CollaborationService collaboration;
   private final AccountService accounts;
   private final LoginSecurityService loginSecurity;
-  public AuthController(AccountService accounts, LoginSecurityService loginSecurity, CollaborationService collaboration) { this.collaboration=collaboration; this.accounts = accounts; this.loginSecurity=loginSecurity; }
+  private final TeamService teams;
+  public AuthController(AccountService accounts, LoginSecurityService loginSecurity, CollaborationService collaboration, TeamService teams) { this.collaboration=collaboration; this.accounts = accounts; this.loginSecurity=loginSecurity; this.teams=teams; }
 
   @GetMapping("/auth/session")
   public Map<String, Object> session(Authentication authentication, CsrfToken csrf) {
@@ -28,17 +29,20 @@ public class AuthController {
         && !(authentication instanceof AnonymousAuthenticationToken);
     Map<String, Object> result = new LinkedHashMap<>();
     result.put("authenticated", signedIn);
-    result.put("setupRequired", accounts.setupRequired());
+    // First-run setup is gone: the super admin is created at startup (AdminBootstrap).
+    result.put("setupRequired", false);
     result.put("username", signedIn ? authentication.getName() : null);
     result.put("role", signedIn ? Viewer.role(authentication) : null);
-    if(signedIn)result.putAll(collaboration.identity(authentication.getName()));
+    boolean superAdmin = signedIn && authentication.getPrincipal() instanceof AccountPrincipal p && p.superAdmin();
+    result.put("superAdmin", superAdmin);
+    if (signedIn && authentication.getPrincipal() instanceof AccountPrincipal principal)
+      result.put("mustChangePassword", accounts.sessionState(principal).mustChangePassword());
+    if (signedIn && Tenant.present()) {
+      result.put("team", teams.current());
+      if(!superAdmin)result.putAll(collaboration.identity(authentication.getName()));
+    }
     result.put("csrfToken", csrf.getToken());
     return result;
-  }
-
-  @PostMapping("/auth/setup")
-  public ResponseEntity<?> setup(@RequestBody Map<String, String> input) {
-    return ResponseEntity.status(201).body(accounts.setupAdmin(input));
   }
 
   @GetMapping("/admin/users") public Object users() { return accounts.users(); }

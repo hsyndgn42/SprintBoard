@@ -27,10 +27,17 @@ public class Viewer {
   public String role() { return role(SecurityContextHolder.getContext().getAuthentication()); }
   public boolean admin() { return "ADMIN".equals(role()); }
 
-  /** Read caches are shared, so answers that differ per viewer must be kept apart by this key. */
+  /** Shared definitions (official holidays, task subtypes) are changed only by the super admin. */
+  public static boolean superAdmin() {
+    var auth = SecurityContextHolder.getContext().getAuthentication();
+    return auth != null && auth.getAuthorities().stream().anyMatch(a -> "ROLE_SUPER_ADMIN".equals(a.getAuthority()));
+  }
+
+  /** Read caches are shared, so answers that differ per team or viewer must be kept apart by this key. */
   public static String scope(Authentication auth) {
     String role = role(auth);
-    return "USER".equals(role) ? "user:" + auth.getName() : role.toLowerCase(Locale.ROOT);
+    String team = Tenant.present() ? "t" + Tenant.id() + ":" : "t?:";
+    return team + ("USER".equals(role) ? "user:" + auth.getName() : role.toLowerCase(Locale.ROOT));
   }
 
   /** Blank when the account is not linked to a team member; such a user then sees no personal rows. */

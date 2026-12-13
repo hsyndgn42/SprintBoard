@@ -23,16 +23,17 @@ public class SecurityConfig {
   Clock securityClock() { return Clock.systemUTC(); }
 
   @Bean
-  SecurityFilterChain securityFilterChain(HttpSecurity http, AccountService accounts, LoginSecurityService loginSecurity) throws Exception {
+  SecurityFilterChain securityFilterChain(HttpSecurity http, AccountService accounts, LoginSecurityService loginSecurity, TeamService teams) throws Exception {
     var success=new SimpleUrlAuthenticationSuccessHandler("/#/overview");
     success.setAlwaysUseDefaultTargetUrl(true);
     http
-        .addFilterBefore(new AccountSessionFilter(accounts), CsrfFilter.class)
+        .addFilterBefore(new AccountSessionFilter(accounts, teams), CsrfFilter.class)
         .addFilterBefore(new LoginAttemptFilter(loginSecurity), UsernamePasswordAuthenticationFilter.class)
         .authorizeHttpRequests(auth -> auth
-            .requestMatchers("/api/health", "/api/auth/session", "/api/auth/setup").permitAll()
+            .requestMatchers("/api/health", "/api/auth/session").permitAll()
             .requestMatchers(HttpMethod.POST, "/api/auth/password").authenticated()
             .requestMatchers("/api/self/**").hasAnyRole("ADMIN", "USER")
+            .requestMatchers("/api/super/**").hasRole("SUPER_ADMIN")
             .requestMatchers("/api/admin/**").hasRole("ADMIN")
             .requestMatchers("/api/export").hasRole("ADMIN")
             .requestMatchers(HttpMethod.GET, "/api/sprints/*/closure-preview").hasRole("ADMIN")
