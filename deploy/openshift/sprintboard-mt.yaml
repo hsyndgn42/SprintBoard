@@ -1,0 +1,166 @@
+# Multi-team (0.2.0) trial instance, side by side with the live "sprintboard" in the same namespace.
+# Every object has its own "sprintboard-mt" name so applying this file never touches the live
+# BuildConfig, image, Deployment or Route. It reuses the base ImageStreams and the trusted CA
+# ConfigMap that sprintboard.yaml already created.
+#
+# It must point at a separate, empty Oracle schema (Secret sprintboard-mt-secrets, see
+# secret-mt.example.yaml). Jira, Slack and the daily digest stay off: the restored live data
+# would otherwise pull the same Jira defects and post to the same Slack channel as production.
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: sprintboard-mt
+spec:
+  lookupPolicy:
+    local: true
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata:
+  name: sprintboard-mt
+spec:
+  successfulBuildsHistoryLimit: 2
+  failedBuildsHistoryLimit: 2
+  runPolicy: Serial
+  source:
+    type: Git
+    git:
+      uri: https://github.com/hsyndgn42/SprintBoard.git
+      ref: feature/multi-team
+  strategy:
+    type: Docker
+    dockerStrategy:
+      dockerfilePath: Dockerfile
+      buildArgs:
+        - name: UI_IMAGE
+          value: image-registry.openshift-image-registry.svc:5000/vibe-api-nt-dev/ubi9-nodejs-20:latest
+        - name: BUILD_IMAGE
+          value: image-registry.openshift-image-registry.svc:5000/vibe-api-nt-dev/ubi9-openjdk-21:latest
+        - name: RUNTIME_IMAGE
+          value: image-registry.openshift-image-registry.svc:5000/vibe-api-nt-dev/ubi9-openjdk-21-runtime:latest
+  output:
+    to:
+      kind: ImageStreamTag
+      name: sprintboard-mt:0.2.0
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: "2"
+      memory: 3Gi
+  triggers:
+    - type: ConfigChange
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sprintboard-mt-config
+data:
+  SPRING_PROFILES_ACTIVE: oracle
+  SPRINTBOARD_BIND_ADDRESS: 0.0.0.0
+  SPRINTBOARD_PORT: "4181"
+  SERVER_FORWARDHEADERSSTRATEGY: framework
+  SERVER_SERVLET_SESSION_COOKIE_SECURE: "true"
+  SPRINTBOARD_CA_BUNDLE: /etc/sprintboard/ca/ca-bundle.crt
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sprintboard-mt
+  annotations:
+    image.openshift.io/triggers: >-
+      [{"from":{"kind":"ImageStreamTag","name":"sprintboard-mt:0.2.0"},"fieldPath":"spec.template.spec.containers[?(@.name==\"sprintboard\")].image"}]
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: sprintboard-mt
+  template:
+    metadata:
+      labels:
+        app: sprintboard-mt
+    spec:
+      containers:
+        - name: sprintboard
+          image: sprintboard-mt:0.2.0
+          # Appended to the image ENTRYPOINT; keeps the trial away from live Jira and Slack.
+          args:
+            - --sprintboard.jira.worker-enabled=false
+            - --sprintboard.slack.worker-enabled=false
+            - --sprintboard.slack.digest.scheduler-enabled=false
+          ports:
+            - name: http
+              containerPort: 4181
+          envFrom:
+            - configMapRef:
+                name: sprintboard-mt-config
+            - secretRef:
+                name: sprintboard-mt-secrets
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: trusted-ca
+              mountPath: /etc/sprintboard/ca
+              readOnly: true
+          resources:
+            requests:
+              cpu: 250m
+              memory: 768Mi
+            limits:
+              cpu: "1"
+              memory: 1536Mi
+          startupProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 10
+            failureThreshold: 36
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 30
+            failureThreshold: 4
+      volumes:
+        - name: data
+          emptyDir: {}
+        - name: trusted-ca
+          configMap:
+            name: sprintboard-trusted-ca
+            optional: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sprintboard-mt
+spec:
+  selector:
+    app: sprintboard-mt
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: sprintboard-mt
+  annotations:
+    haproxy.router.openshift.io/timeout: 300s
+spec:
+  to:
+    kind: Service
+    name: sprintboard-mt
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
