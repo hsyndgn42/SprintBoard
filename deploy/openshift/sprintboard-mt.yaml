@@ -1,11 +1,12 @@
 # Multi-team (0.2.0) trial instance, side by side with the live "sprintboard" in the same namespace.
 # Every object has its own "sprintboard-mt" name so applying this file never touches the live
-# BuildConfig, image, Deployment or Route. It reuses the base ImageStreams and the trusted CA
-# ConfigMap that sprintboard.yaml already created.
+# BuildConfig, image, Deployment or Route. It reuses the base ImageStreams, the trusted CA
+# ConfigMap, sprintboard-config and sprintboard-secrets that sprintboard.yaml already uses.
 #
-# It must point at a separate, empty Oracle schema (Secret sprintboard-mt-secrets, see
-# secret-mt.example.yaml). Jira, Slack and the daily digest stay off: the restored live data
-# would otherwise pull the same Jira defects and post to the same Slack channel as production.
+# Only the database differs: it must be a separate, empty Oracle schema given in Secret
+# sprintboard-mt-db (see secret-mt.example.yaml). Jira, Slack and the daily digest workers stay
+# off: the restored live data would otherwise pull the same Jira defects and post to the same
+# Slack channel as production.
 apiVersion: image.openshift.io/v1
 kind: ImageStream
 metadata:
@@ -52,18 +53,6 @@ spec:
   triggers:
     - type: ConfigChange
 ---
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: sprintboard-mt-config
-data:
-  SPRING_PROFILES_ACTIVE: oracle
-  SPRINTBOARD_BIND_ADDRESS: 0.0.0.0
-  SPRINTBOARD_PORT: "4181"
-  SERVER_FORWARDHEADERSSTRATEGY: framework
-  SERVER_SERVLET_SESSION_COOKIE_SECURE: "true"
-  SPRINTBOARD_CA_BUNDLE: /etc/sprintboard/ca/ca-bundle.crt
----
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -94,11 +83,30 @@ spec:
           ports:
             - name: http
               containerPort: 4181
+          # Same ConfigMap and Secret as the live instance (proxy, CA, encryption keys)...
           envFrom:
             - configMapRef:
-                name: sprintboard-mt-config
+                name: sprintboard-config
             - secretRef:
-                name: sprintboard-mt-secrets
+                name: sprintboard-secrets
+          # ...but the database comes from sprintboard-mt-db. Explicit env wins over envFrom, so the
+          # live SPRINTBOARD_DB_* values in sprintboard-secrets are never used by this pod.
+          env:
+            - name: SPRINTBOARD_DB_URL
+              valueFrom:
+                secretKeyRef:
+                  name: sprintboard-mt-db
+                  key: SPRINTBOARD_DB_URL
+            - name: SPRINTBOARD_DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: sprintboard-mt-db
+                  key: SPRINTBOARD_DB_USER
+            - name: SPRINTBOARD_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: sprintboard-mt-db
+                  key: SPRINTBOARD_DB_PASSWORD
           volumeMounts:
             - name: data
               mountPath: /data
